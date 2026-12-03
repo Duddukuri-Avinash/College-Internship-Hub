@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.database import get_db
 from app.models import Admin, Faculty, InternshipApplication, Student, User, UserRole
 from app.routers.auth import current_user
+from app.student_metrics import profile_completion
 
 router = APIRouter()
 
@@ -96,7 +97,21 @@ def admin_data(_: User = Depends(_require_admin), db: Session = Depends(get_db))
                 else "None"
             ),
             "internships": sum(application.status in {"Selected", "Completed"} for application in row.applications),
-            "profile": row.profile_completion,
+            "profile": profile_completion(
+                branch=row.branch,
+                year=row.year,
+                section=row.section,
+                skills=row.skills or [],
+                languages=row.programming_languages or [],
+                tools=row.tools or [],
+                certifications=row.certifications or [],
+                linkedin=row.linked_in,
+                github=row.github,
+                domain=row.preferred_domain,
+                mode=row.preferred_mode,
+                location=row.preferred_location,
+                has_resume=bool(row.resume_file_name or any(document.document_type == "resume" for document in row.documents)),
+            ),
             "resume": 100 if row.resume_file_name or any(document.document_type == "resume" for document in row.documents) else 0,
             "docs": [
                 {
