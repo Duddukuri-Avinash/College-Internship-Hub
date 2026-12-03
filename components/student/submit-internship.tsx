@@ -37,11 +37,14 @@ const timeline = [
 
 export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) {
   const [f, setF] = useState<Form>(blank)
+  const [evidence, setEvidence] = useState<File | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [submitted, setSubmitted] = useState<{ ref: string; form: Form; at: string } | null>(null)
+  const [submitError, setSubmitError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((p) => ({ ...p, [k]: v }))
 
-  function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault()
     const er: Record<string, string> = {}
     if (!f.company.trim()) er.company = 'Required'
@@ -50,13 +53,59 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
     if (!f.skills.length) er.skills = 'Add at least one skill.'
     if (!f.location.trim()) er.location = 'Required'
     if (!f.duration.trim()) er.duration = 'Required'
-    if (f.url && !/^https?:\/\/.+\..+/.test(f.url.trim())) er.url = 'Enter a full link starting with https://'
+    if (!f.url.trim()) er.url = 'An application link is required.'
+    else if (!/^https?:\/\/.+\..+/.test(f.url.trim())) er.url = 'Enter a full link starting with https://'
     if (!f.deadline) er.deadline = 'Required'
-    if (!f.evidenceFile) er.evidence = 'Upload evidence so faculty can verify this internship.'
+    if (!evidence) er.evidence = 'Upload evidence so faculty can verify this internship.'
     setErrors(er)
-    if (Object.keys(er).length) return
-    setSubmitted({ ref: `SF-${Math.floor(1000 + Math.random() * 9000)}`, form: f, at: new Date().toISOString() })
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    if (Object.keys(er).length || !evidence) return
+    const evidenceFile = evidence
+    setSubmitting(true)
+    setSubmitError('')
+    try {
+      const body = new FormData()
+      body.append('company', f.company)
+      body.append('role', f.role)
+      body.append('description', f.description)
+      body.append('skills', JSON.stringify(f.skills))
+      body.append('eligibility', f.eligibility)
+      body.append('location', f.location)
+      body.append('mode', f.mode)
+      body.append('duration', f.duration)
+      body.append('stipend', f.stipend)
+      body.append('url', f.url)
+      body.append('deadline', f.deadline)
+      body.append('evidenceType', f.evidenceType)
+      body.append('evidence', evidenceFile)
+
+      const response = await fetch('/api/student/me/internships/self-found', {
+        method: 'POST',
+        body,
+      })
+      const result: { error?: unknown; reference?: unknown; submittedAt?: unknown } | null =
+        await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(typeof result?.error === 'string' ? result.error : 'Unable to submit this internship.')
+      }
+      if (
+        typeof result?.reference !== 'string'
+        || typeof result.submittedAt !== 'string'
+      ) {
+        throw new Error('The submission was saved, but its confirmation could not be loaded.')
+      }
+
+      setSubmitted({
+        ref: result.reference,
+        form: { ...f, evidenceFile: evidenceFile.name },
+        at: result.submittedAt,
+      })
+      setEvidence(null)
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } catch (error) {
+      setSubmitError(error instanceof Error ? error.message : 'Unable to submit this internship.')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   if (submitted) {
@@ -107,6 +156,8 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
                 onClick={() => {
                   setSubmitted(null)
                   setF(blank)
+                  setEvidence(null)
+                  setSubmitError('')
                 }}
               >
                 <Plus /> Submit another
@@ -146,6 +197,11 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
       <PageHeader title="Submit Self-Found Internship" description="Found an opportunity yourself? Share it for faculty verification so other eligible students can see it." />
 
       <form onSubmit={submit} className="grid gap-6 lg:grid-cols-3" noValidate>
+        {submitError && (
+          <p className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive lg:col-span-3" role="alert">
+            {submitError}
+          </p>
+        )}
         <div className="flex flex-col gap-6 lg:col-span-2">
           <Panel title="Internship details">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -180,7 +236,7 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
               <Field label="Stipend (₹ / month)" htmlFor="sf-stipend">
                 <Input id="sf-stipend" type="number" min={0} value={f.stipend} onChange={(e) => set('stipend', e.target.value)} placeholder="15000" className="h-9" />
               </Field>
-              <Field label="Application URL" htmlFor="sf-url" error={errors.url}>
+              <Field label="Application URL (required)" htmlFor="sf-url" error={errors.url}>
                 <Input id="sf-url" type="url" value={f.url} onChange={(e) => set('url', e.target.value)} placeholder="https://" className="h-9" aria-invalid={!!errors.url || undefined} />
               </Field>
               <Field label="Deadline" htmlFor="sf-deadline" error={errors.deadline}>
@@ -201,7 +257,21 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
                 </select>
               </Field>
               <div className="flex flex-col gap-1.5">
-                <FileDrop label="Upload evidence" hint="PDF, JPG or PNG up to 5 MB" fileName={f.evidenceFile || undefined} onFile={(file) => set('evidenceFile', file.name)} />
+                <FileDrop
+                  label="Upload evidence"
+                  hint="PDF, JPG or PNG up to 5 MB"
+                  fileName={f.evidenceFile || undefined}
+                  onFile={(file) => {
+                    setEvidence(file)
+                    set('evidenceFile', file.name)
+                    setErrors((previous) => {
+                      const next = { ...previous }
+                      delete next.evidence
+                      return next
+                    })
+                    setSubmitError('')
+                  }}
+                />
                 {errors.evidence && (
                   <p className="text-xs text-destructive" role="alert">
                     {errors.evidence}
@@ -223,8 +293,8 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
               <li>Verified listings appear to eligible students as Self-Found.</li>
               <li>The company does not need an account or portal.</li>
             </ul>
-            <Button type="submit" className="mt-5 w-full">
-              Submit for verification
+            <Button type="submit" className="mt-5 w-full" disabled={submitting}>
+              {submitting ? 'Submitting…' : 'Submit for verification'}
             </Button>
           </Panel>
         </div>

@@ -1,13 +1,14 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, Check, FileText, Plus, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { DocPreview, FileDrop, Modal, PageHeader, Panel, VerifyBadge } from '@/components/shared'
+import { FileDrop, Modal, PageHeader, Panel, VerifyBadge } from '@/components/shared'
 import { lifecycleStages, myInternships, type VerifyStatus } from '@/lib/data'
 import { cn } from '@/lib/utils'
 import { useStudentAccount } from '@/components/student/student-account-provider'
+import type { View } from '@/components/app-shell'
 
 function Lifecycle({ stage }: { stage: number }) {
   return (
@@ -38,9 +39,10 @@ function Lifecycle({ stage }: { stage: number }) {
   )
 }
 
-export function MyInternships() {
+export function MyInternships({ navigate }: { navigate: (view: View) => void }) {
   const { account, submitVerificationDocument } = useStudentAccount()
-  const [upload, setUpload] = useState<null | { kind: 'offer' | 'certificate' | 'proof'; company: string }>(null)
+  const [upload, setUpload] = useState<null | { kind: 'offer' | 'certificate' | 'proof'; company?: string }>(null)
+  const [uploadOptionsFor, setUploadOptionsFor] = useState<{ company?: string } | null>(null)
   const [file, setFile] = useState<File>()
   const [submitting, setSubmitting] = useState(false)
 
@@ -48,6 +50,15 @@ export function MyInternships() {
     setUpload(null)
     setFile(undefined)
     setSubmitting(false)
+  }
+
+  const openUploadOptions = (company?: string) => setUploadOptionsFor({ company })
+
+  const chooseUpload = (kind: 'offer' | 'certificate') => {
+    if (!uploadOptionsFor) return
+    setUpload({ kind, company: uploadOptionsFor.company })
+    setUploadOptionsFor(null)
+    setFile(undefined)
   }
 
   async function submitDocument() {
@@ -73,10 +84,10 @@ export function MyInternships() {
         description="Upload offer letters and certificates for faculty verification. Verified records appear on your academic profile."
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => setUpload({ kind: 'certificate', company: 'Internship' })}>
-              <Upload /> Upload completion certificate
+            <Button variant="outline" onClick={() => openUploadOptions()}>
+              <Upload /> Upload internship document
             </Button>
-            <Button onClick={() => setUpload({ kind: 'offer', company: 'New internship' })}>
+            <Button onClick={() => navigate({ name: 'submit-internship' })}>
               <Plus /> Add internship
             </Button>
           </div>
@@ -121,7 +132,7 @@ export function MyInternships() {
               {m.certificateStatus ? (
                 <DocRow label="Completion certificate" status={m.certificateStatus} file={`${m.company.toLowerCase()}_certificate.pdf`} />
               ) : (
-                <button onClick={() => setUpload({ kind: 'certificate', company: m.company })} className="flex items-center gap-3 rounded-lg border border-dashed p-3 text-left text-sm text-muted-foreground hover:border-primary/40 hover:text-foreground">
+                <button onClick={() => openUploadOptions(m.company)} className="flex items-center gap-3 rounded-lg border border-dashed p-3 text-left text-sm text-muted-foreground hover:border-primary/40 hover:text-foreground">
                   <Upload className="size-4" aria-hidden="true" /> Upload completion certificate after internship ends
                 </button>
               )}
@@ -136,11 +147,30 @@ export function MyInternships() {
       )}
 
       <Modal
+        open={uploadOptionsFor !== null}
+        onClose={() => setUploadOptionsFor(null)}
+        title="Choose an internship document"
+        description={uploadOptionsFor?.company
+          ? `Select the document you want to upload for ${uploadOptionsFor.company}.`
+          : 'Select which document you want to upload for faculty review.'}
+        footer={<Button variant="outline" onClick={() => setUploadOptionsFor(null)}>Cancel</Button>}
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Button variant="outline" className="h-auto justify-start whitespace-normal p-4 text-left" onClick={() => chooseUpload('offer')}>
+            <Upload /> Upload internship offer letter
+          </Button>
+          <Button variant="outline" className="h-auto justify-start whitespace-normal p-4 text-left" onClick={() => chooseUpload('certificate')}>
+            <Upload /> Upload certificate of completion
+          </Button>
+        </div>
+      </Modal>
+
+      <Modal
         open={!!upload}
         onClose={closeUpload}
-        size="lg"
+        size="full"
         title={upload?.kind === 'certificate' ? 'Upload completion certificate' : upload?.kind === 'proof' ? 'Upload additional proof' : 'Upload offer letter'}
-        description={`${upload?.company ?? ''} · Documents are reviewed by your department internship coordinator.`}
+        description={`${upload?.company ? `${upload.company} · ` : ''}Documents are reviewed by your department internship coordinator.`}
         footer={
           <>
             <Button variant="outline" onClick={closeUpload}>Cancel</Button>
@@ -153,26 +183,75 @@ export function MyInternships() {
           </>
         }
       >
-        <div className="grid gap-5 md:grid-cols-2">
-          <FileDrop label="Click to choose a file" fileName={file?.name} onFile={setFile} />
+        <div className="grid min-h-0 gap-4 md:h-full md:grid-cols-[minmax(260px,0.7fr)_minmax(0,1.5fr)]">
+          <div className="flex flex-col justify-center">
+            <FileDrop label="Click to choose a file" fileName={file?.name} onFile={setFile} />
+          </div>
           {file ? (
-            <DocPreview
-              title={file.name}
-              lines={[
-                ['Company', upload?.company ?? ''],
-                ['Student', account ? `${account.fullName} · ${account.rollNumber}` : 'Student details unavailable'],
-                ['Document type', upload?.kind ?? ''],
-                ['Status', 'Ready to submit'],
-              ]}
+            <SelectedDocumentPreview
+              file={file}
+              kind={upload?.kind ?? 'offer'}
+              company={upload?.company}
+              student={account ? `${account.fullName} · ${account.rollNumber}` : 'Student details unavailable'}
             />
           ) : (
-            <div className="flex items-center justify-center rounded-lg border bg-muted/30 p-6 text-center text-sm text-muted-foreground">
+            <div className="flex min-h-[55vh] items-center justify-center rounded-lg border bg-muted/30 p-6 text-center text-sm text-muted-foreground">
               Select a file to see a preview here.
             </div>
           )}
         </div>
       </Modal>
     </>
+  )
+}
+
+function SelectedDocumentPreview({ file, kind, company, student }: {
+  file: File
+  kind: 'offer' | 'certificate' | 'proof'
+  company?: string
+  student: string
+}) {
+  const [previewUrl, setPreviewUrl] = useState('')
+  const extension = file.name.split('.').pop()?.toLowerCase()
+  const isPdf = file.type === 'application/pdf' || extension === 'pdf'
+  const isImage = file.type.startsWith('image/') || ['png', 'jpg', 'jpeg'].includes(extension ?? '')
+  const documentType = kind === 'offer' ? 'Offer letter' : kind === 'certificate' ? 'Completion certificate' : 'Additional proof'
+
+  useEffect(() => {
+    const url = URL.createObjectURL(file)
+    setPreviewUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+
+  return (
+    <section className="flex min-h-[55vh] min-w-0 flex-col overflow-hidden rounded-lg border bg-background md:h-full md:min-h-0">
+      <header className="shrink-0 border-b bg-card px-4 py-3">
+        <p className="truncate text-sm font-semibold" title={file.name}>{file.name}</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {documentType} · {(file.size / (1024 * 1024)).toFixed(2)} MB
+        </p>
+      </header>
+      <dl className="grid shrink-0 gap-x-4 gap-y-1 border-b px-4 py-3 text-xs sm:grid-cols-2">
+        {company && <div><dt className="text-muted-foreground">Company</dt><dd className="font-medium">{company}</dd></div>}
+        <div><dt className="text-muted-foreground">Student</dt><dd className="font-medium">{student}</dd></div>
+        <div><dt className="text-muted-foreground">Status</dt><dd className="font-medium">Ready to submit</dd></div>
+      </dl>
+      <div className="min-h-0 flex-1 overflow-auto bg-muted/30">
+        {previewUrl && isPdf && (
+          <iframe src={`${previewUrl}#view=FitH`} title={`Document preview: ${file.name}`} className="h-[55vh] min-h-[420px] w-full md:h-full md:min-h-0" />
+        )}
+        {previewUrl && isImage && (
+          <div className="flex min-h-[55vh] items-center justify-center p-4 md:h-full">
+            <img src={previewUrl} alt={`Document preview: ${file.name}`} className="max-h-full max-w-full object-contain" />
+          </div>
+        )}
+        {!isPdf && !isImage && (
+          <div className="flex min-h-[55vh] items-center justify-center p-6 text-center text-sm text-muted-foreground">
+            A preview is not available for this file type.
+          </div>
+        )}
+      </div>
+    </section>
   )
 }
 

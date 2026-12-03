@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse } from '@/lib/server/http'
+import { getProfileCompletion } from '@/lib/student-metrics'
 
 type FacultyRow = {
   id: number
@@ -30,7 +31,15 @@ type StudentRow = {
   email: string
   phone: string | null
   cgpa: number | null
-  profile_completion: number
+  skills: string | string[] | null
+  programming_languages: string | string[] | null
+  tools: string | string[] | null
+  certifications: string | string[] | null
+  linked_in: string | null
+  github: string | null
+  preferred_domain: string | null
+  preferred_mode: string | null
+  preferred_location: string | null
   resume_file_name: string | null
   user_active: boolean
   student_active: boolean
@@ -48,6 +57,14 @@ type DocumentRow = {
   document_type: string
   status: string
   created_at: Date
+}
+
+function parseStringArray(value: string | string[] | null): string[] {
+  if (Array.isArray(value)) return value
+  if (!value) return []
+  const parsed: unknown = JSON.parse(value)
+  if (!Array.isArray(parsed)) throw new Error('Stored student profile data is invalid.')
+  return parsed.filter((item): item is string => typeof item === 'string')
 }
 
 function verificationStatus(value: string) {
@@ -78,7 +95,9 @@ export async function GET(request: NextRequest) {
       `),
       pool.request().query<StudentRow>(`
         SELECT s.id, u.first_name, u.last_name, s.roll_number, s.branch, d.code AS department_code,
-               s.year, s.section, u.email, s.phone, s.cgpa, s.profile_completion,
+               s.year, s.section, u.email, s.phone, s.cgpa, s.skills, s.programming_languages,
+               s.tools, s.certifications, s.linked_in, s.github, s.preferred_domain,
+               s.preferred_mode, s.preferred_location,
                s.resume_file_name, s.is_active AS student_active, u.is_active AS user_active
         FROM students s
         INNER JOIN users u ON u.id = s.user_id
@@ -151,7 +170,20 @@ export async function GET(request: NextRequest) {
               ? 'Applied'
               : 'None',
         internships: studentApplications.filter((status) => ['Selected', 'Completed'].includes(status)).length,
-        profile: row.profile_completion,
+        profile: getProfileCompletion({
+          branch: row.branch,
+          year: row.year,
+          section: row.section ?? 'Unassigned',
+          skills: parseStringArray(row.skills),
+          languages: parseStringArray(row.programming_languages),
+          tools: parseStringArray(row.tools),
+          certifications: parseStringArray(row.certifications),
+          linkedin: row.linked_in ?? '',
+          github: row.github ?? '',
+          domain: row.preferred_domain ?? '',
+          mode: row.preferred_mode ?? '',
+          location: row.preferred_location ?? '',
+        }, Boolean(row.resume_file_name || studentDocuments.some((doc) => doc.document_type === 'resume'))),
         resume: row.resume_file_name || studentDocuments.some((doc) => doc.document_type === 'resume') ? 100 : 0,
         docs: studentDocuments.map((doc) => ({
           name: doc.title || doc.file_name,

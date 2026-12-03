@@ -30,6 +30,12 @@ const accountSchema = z.object({
   domain: z.string().max(150).optional().default(''),
   mode: z.string().max(40).optional().default(''),
   location: z.string().max(150).optional().default(''),
+  dob: z.union([z.string().date(), z.literal(''), z.null()]).optional().refine(
+    (value) => !value || value <= new Date().toISOString().slice(0, 10),
+    'Date of birth cannot be in the future.',
+  ),
+  gender: z.string().max(20).optional(),
+  address: z.string().max(1000).optional(),
 }).passthrough()
 
 const roadmapSchema = z.object({
@@ -45,6 +51,27 @@ const roadmapSchema = z.object({
 })
 
 const roadmapsSchema = z.object({ roadmaps: z.array(roadmapSchema).min(1).max(50) })
+
+const selfFoundInternshipSchema = z.object({
+  company: z.string().trim().min(1).max(200),
+  role: z.string().trim().min(1).max(200),
+  description: z.string().trim().min(20).max(10_000),
+  skills: z.array(z.string().trim().min(1).max(80)).min(1).max(50),
+  eligibility: z.string().trim().max(1000).optional().default(''),
+  location: z.string().trim().min(1).max(200),
+  mode: z.enum(['On-site', 'Remote', 'Hybrid']),
+  duration: z.string().trim().min(1).max(100),
+  stipend: z.string().trim().max(10).regex(/^\d*$/).optional().default(''),
+  url: z.string().trim().min(1).max(500),
+  deadline: z.string().date(),
+  evidenceType: z.enum([
+    'Offer letter',
+    'Completion certificate',
+    'Email from company',
+    'Official job posting screenshot',
+    'Application confirmation',
+  ]),
+})
 
 type StudentRow = {
   id: number
@@ -62,6 +89,9 @@ type StudentRow = {
   preferred_domain: string | null
   preferred_mode: string | null
   preferred_location: string | null
+  dob: Date | string | null
+  gender: string | null
+  address: string | null
   roll_number: string
   email: string
   first_name: string
@@ -78,6 +108,27 @@ type DocumentRow = {
   title: string
 }
 
+type StudentSubmissionRow = {
+  department_id: number | null
+}
+
+type PublishedInternshipRow = {
+  id: number
+  company: string
+  role: string
+  description: string | null
+  eligibility: string | null
+  mode: string
+  location: string
+  duration: string
+  stipend: number | null
+  deadline: string | null
+  skills: string | string[] | null
+  branches: string | string[] | null
+  years: string | number[] | null
+  link: string | null
+}
+
 function arrayValue(value: string | string[] | null): string[] {
   if (Array.isArray(value)) return value
   if (!value) return []
@@ -89,11 +140,103 @@ function arrayValue(value: string | string[] | null): string[] {
   }
 }
 
+function stringArrayValue(value: string | string[] | null, field: string): string[] {
+  if (Array.isArray(value)) {
+    if (!value.every((item) => typeof item === 'string')) throw new Error(`Stored internship ${field} data is invalid.`)
+    return value
+  }
+  if (!value) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    throw new Error(`Stored internship ${field} data is invalid.`)
+  }
+  if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) {
+    throw new Error(`Stored internship ${field} data is invalid.`)
+  }
+  return parsed
+}
+
+function numberArrayValue(value: string | number[] | null): number[] {
+  if (Array.isArray(value)) {
+    if (!value.every((item) => Number.isInteger(item))) throw new Error('Stored internship years data is invalid.')
+    return value
+  }
+  if (!value) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    throw new Error('Stored internship years data is invalid.')
+  }
+  if (!Array.isArray(parsed) || !parsed.every((item) => Number.isInteger(item))) {
+    throw new Error('Stored internship years data is invalid.')
+  }
+  return parsed
+}
+
+function internshipMode(value: string): 'Remote' | 'On-site' | 'Hybrid' {
+  if (value === 'Remote' || value === 'On-site' || value === 'Hybrid') return value
+  throw new Error('Stored internship mode is invalid.')
+}
+
 function requireStudent(user: Awaited<ReturnType<typeof authenticate>>) {
   if (user.role !== 'student' || user.student_id === null) {
     throw new ApiError('Student access required.', 403)
   }
   return user.student_id
+}
+
+async function getPublishedInternships(request: NextRequest, requestedId?: string) {
+  const user = await authenticate(request)
+  requireStudent(user)
+  let internshipId: number | null = null
+  if (requestedId !== undefined) {
+    internshipId = Number(requestedId)
+    if (!Number.isSafeInteger(internshipId) || internshipId < 1) throw new ApiError('Internship not found.', 404)
+  }
+
+  const pool = await getPool()
+  const result = await pool
+    .request()
+    .input('internshipId', sql.Int, internshipId)
+    .query<PublishedInternshipRow>(`
+      SELECT i.id, i.company, i.role, i.description, i.eligibility, i.mode, i.location, i.duration,
+             i.stipend, CONVERT(varchar(10), i.deadline, 23) AS deadline, i.skills, i.branches,
+             i.years, i.link
+      FROM internships i
+      WHERE i.source = 'Self-Found' AND i.is_active = 1 AND i.is_verified = 1
+        AND i.deadline IS NOT NULL
+        AND CONVERT(date, i.deadline) >= CONVERT(date, GETUTCDATE())
+        AND NULLIF(LTRIM(RTRIM(i.link)), '') IS NOT NULL
+        AND (@internshipId IS NULL OR i.id = @internshipId)
+      ORDER BY i.created_at DESC
+    `)
+  return result.recordset.map((internship) => {
+    if (!internship.deadline) throw new Error(`Published internship ${internship.id} has no application deadline.`)
+    return {
+      id: String(internship.id),
+      company: internship.company,
+      role: internship.role,
+      description: internship.description ?? '',
+      eligibility: internship.eligibility ?? '',
+      skills: stringArrayValue(internship.skills, 'skills'),
+      duration: internship.duration,
+      mode: internshipMode(internship.mode),
+      location: internship.location,
+      stipend: internship.stipend ?? 0,
+      deadline: internship.deadline,
+      source: 'Self-Found' as const,
+      branches: stringArrayValue(internship.branches, 'branches'),
+      years: numberArrayValue(internship.years),
+      minCgpa: 0,
+      match: 0,
+      matchReasons: [],
+      missingSkills: [],
+      link: internship.link,
+    }
+  })
 }
 
 async function getAccount(request: NextRequest) {
@@ -106,7 +249,8 @@ async function getAccount(request: NextRequest) {
     .query<StudentRow>(`
       SELECT s.id, s.user_id, s.roll_number, s.branch, s.year, s.section, s.cgpa, s.phone,
              s.skills, s.programming_languages, s.tools, s.certifications, s.linked_in, s.github,
-             s.preferred_domain, s.preferred_mode, s.preferred_location, u.email, u.first_name, u.last_name
+             s.preferred_domain, s.preferred_mode, s.preferred_location, s.dob, s.gender, s.address,
+             u.email, u.first_name, u.last_name
       FROM students s
       INNER JOIN users u ON u.id = s.user_id
       WHERE s.id = @studentId
@@ -143,6 +287,11 @@ async function getAccount(request: NextRequest) {
       domain: student.preferred_domain ?? '',
       mode: student.preferred_mode ?? '',
       location: student.preferred_location ?? '',
+      dob: typeof student.dob === 'string'
+        ? student.dob.slice(0, 10)
+        : student.dob?.toISOString().slice(0, 10) ?? '',
+      gender: student.gender ?? '',
+      address: student.address ?? '',
       resume: resume ? {
         id: String(resume.id),
         fileName: resume.file_name,
@@ -176,15 +325,245 @@ async function updateAccount(request: NextRequest) {
     .input('domain', sql.VarChar(150), input.domain.trim() || null)
     .input('mode', sql.VarChar(40), input.mode.trim() || null)
     .input('location', sql.VarChar(150), input.location.trim() || null)
+    .input('dob', sql.Date, input.dob || null)
+    .input('dobProvided', sql.Bit, input.dob !== undefined)
+    .input('gender', sql.VarChar(20), input.gender?.trim() || null)
+    .input('genderProvided', sql.Bit, input.gender !== undefined)
+    .input('address', sql.NVarChar(1000), input.address?.trim() || null)
+    .input('addressProvided', sql.Bit, input.address !== undefined)
     .query(`
       UPDATE students
       SET branch = @branch, year = @year, section = @section, cgpa = @cgpa, phone = @phone,
           skills = @skills, programming_languages = @languages, tools = @tools, certifications = @certifications,
           linked_in = @linkedin, github = @github, preferred_domain = @domain, preferred_mode = @mode,
-          preferred_location = @location, updated_at = GETUTCDATE()
+          preferred_location = @location,
+          dob = CASE WHEN @dobProvided = 1 THEN @dob ELSE dob END,
+          gender = CASE WHEN @genderProvided = 1 THEN @gender ELSE gender END,
+          address = CASE WHEN @addressProvided = 1 THEN @address ELSE address END,
+          updated_at = GETUTCDATE()
       WHERE id = @studentId
     `)
   return NextResponse.json({ status: 'updated' })
+}
+
+function formString(form: FormData, key: string): string {
+  const value = form.get(key)
+  if (typeof value !== 'string') throw new ApiError(`The ${key} field is required.`, 422)
+  return value
+}
+
+async function notifyFacultyReviewers(
+  pool: Awaited<ReturnType<typeof getPool>>,
+  studentId: number,
+  documentId: number,
+  documentType: string,
+) {
+  let reviewers: { recordset: { id: number }[] }
+  try {
+    reviewers = await pool.request()
+      .input('studentId', sql.Int, studentId)
+      .query<{ id: number }>(`
+        SELECT DISTINCT u.id
+        FROM students s
+        INNER JOIN faculty f ON f.is_active = 1 AND f.is_verified = 1
+        INNER JOIN users u ON u.id = f.user_id
+        LEFT JOIN departments d ON d.id = f.department_id
+        WHERE s.id = @studentId AND u.is_active = 1
+          AND (f.department_id = s.department_id OR s.branch = d.code)
+      `)
+  } catch (error) {
+    console.error(`Unable to find faculty reviewers for document ${documentId}:`, error)
+    return
+  }
+  const reviewerIds = reviewers.recordset.map((reviewer) => reviewer.id)
+  if (!reviewerIds.length) {
+    console.warn(`No active, verified faculty are assigned to review student ${studentId}'s document ${documentId}.`)
+    return
+  }
+
+  const delivery = await notify({
+    userIds: reviewerIds,
+    type: 'verification',
+    category: 'experiences',
+    title: 'New submission waiting for verification',
+    message: `A student submitted ${documentType.replaceAll('_', ' ')} documentation for review.`,
+    link: '/notifications',
+    dedupeKey: `document-submitted:${documentId}`,
+    sendEmail: true,
+  })
+  if (!delivery.inAppSaved && !delivery.emailsSent && !delivery.emailsFailed) {
+    console.warn(`No notification channel is enabled for reviewers of document ${documentId}.`)
+  }
+}
+
+async function submitSelfFoundInternship(request: NextRequest) {
+  const user = await authenticate(request)
+  const studentId = requireStudent(user)
+  const form = await request.formData()
+  const evidence = form.get('evidence')
+  if (!(evidence instanceof File) || evidence.size === 0) {
+    throw new ApiError('Upload evidence for this internship.', 422)
+  }
+
+  let skills: unknown
+  try {
+    skills = JSON.parse(formString(form, 'skills'))
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new ApiError('The skills field is invalid.', 422)
+    throw error
+  }
+
+  const input = selfFoundInternshipSchema.parse({
+    company: formString(form, 'company'),
+    role: formString(form, 'role'),
+    description: formString(form, 'description'),
+    skills,
+    eligibility: formString(form, 'eligibility'),
+    location: formString(form, 'location'),
+    mode: formString(form, 'mode'),
+    duration: formString(form, 'duration'),
+    stipend: formString(form, 'stipend'),
+    url: formString(form, 'url'),
+    deadline: formString(form, 'deadline'),
+    evidenceType: formString(form, 'evidenceType'),
+  })
+
+  if (input.url) {
+    let url: URL
+    try {
+      url = new URL(input.url)
+    } catch {
+      throw new ApiError('Enter a valid application URL.', 422)
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      throw new ApiError('Application URLs must use HTTP or HTTPS.', 422)
+    }
+  }
+
+  const stipend = input.stipend ? Number(input.stipend) : null
+  if (stipend !== null && (!Number.isSafeInteger(stipend) || stipend > 2_147_483_647)) {
+    throw new ApiError('Enter a valid stipend amount.', 422)
+  }
+
+  const pool = await getPool()
+  const studentResult = await pool
+    .request()
+    .input('studentId', sql.Int, studentId)
+    .query<StudentSubmissionRow>('SELECT department_id FROM students WHERE id = @studentId')
+  const student = studentResult.recordset[0]
+  if (!student) throw new ApiError('Student account details were not found.', 404)
+
+  const safeName = path.basename(evidence.name.replaceAll('\\', '/')).slice(0, 255)
+  const extension = path.extname(safeName).toLowerCase()
+  const mimeTypes: Record<string, string> = {
+    '.pdf': 'application/pdf',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+  }
+  const mimeType = mimeTypes[extension]
+  const uploadedMimeType = evidence.type.toLowerCase()
+  if (
+    !mimeType
+    || (uploadedMimeType && uploadedMimeType !== 'application/octet-stream' && uploadedMimeType !== mimeType)
+  ) {
+    throw new ApiError('Evidence must be a PDF, JPG, or PNG file.', 422)
+  }
+
+  const maxSizeMb = Number.parseInt(process.env.MAX_UPLOAD_SIZE_MB ?? '5', 10)
+  if (!Number.isSafeInteger(maxSizeMb) || maxSizeMb < 1) {
+    throw new Error('MAX_UPLOAD_SIZE_MB must be a positive integer.')
+  }
+  if (evidence.size > maxSizeMb * 1024 * 1024) {
+    throw new ApiError('The evidence file exceeds the upload size limit.', 413)
+  }
+
+  const storageKey = `${user.id}/${randomUUID()}-${safeName}`
+  const target = resolveUpload(storageKey)
+  if (!target) throw new ApiError('Invalid upload path.', 400)
+
+  try {
+    await mkdir(path.dirname(target), { recursive: true })
+    await writeFile(target, Buffer.from(await evidence.arrayBuffer()), { flag: 'wx' })
+    const transaction = new sql.Transaction(pool)
+    await transaction.begin()
+    let internshipId: number
+    let evidenceDocumentId: number
+    let evidenceDocumentType: string
+    try {
+      const internshipResult = await transaction
+        .request()
+        .input('studentId', sql.Int, studentId)
+        .input('departmentId', sql.Int, student.department_id)
+        .input('company', sql.VarChar(200), input.company)
+        .input('role', sql.VarChar(200), input.role)
+        .input('description', sql.NVarChar(sql.MAX), input.description)
+        .input('eligibility', sql.NVarChar(sql.MAX), input.eligibility.trim() || null)
+        .input('mode', sql.VarChar(30), input.mode)
+        .input('location', sql.VarChar(200), input.location)
+        .input('duration', sql.VarChar(100), input.duration)
+        .input('stipend', sql.Int, stipend)
+        .input('deadline', sql.DateTime, new Date(`${input.deadline}T00:00:00.000Z`))
+        .input('skills', sql.NVarChar(sql.MAX), JSON.stringify([...new Set(input.skills)]))
+        .input('link', sql.VarChar(500), input.url || null)
+        .query<{ id: number }>(`
+          INSERT INTO internships (
+            department_id, created_by_student_id, company, role, description, eligibility, source,
+            mode, location, duration, stipend, deadline, skills, branches, years, link,
+            is_active, is_verified, created_at
+          )
+          OUTPUT INSERTED.id
+          VALUES (
+            @departmentId, @studentId, @company, @role, @description, @eligibility, 'Self-Found',
+            @mode, @location, @duration, @stipend, @deadline, @skills, N'[]', N'[]', @link,
+            0, 0, GETUTCDATE()
+          )
+        `)
+      internshipId = internshipResult.recordset[0].id
+
+      evidenceDocumentType = input.evidenceType === 'Offer letter'
+        ? 'offer_letter'
+        : input.evidenceType === 'Completion certificate'
+          ? 'certificate'
+          : 'other'
+      const evidenceResult = await transaction
+        .request()
+        .input('studentId', sql.Int, studentId)
+        .input('internshipId', sql.Int, internshipId)
+        .input('documentType', sql.VarChar(60), evidenceDocumentType)
+        .input('title', sql.VarChar(200), `${input.company} - ${input.role}`.slice(0, 200))
+        .input('fileName', sql.VarChar(255), safeName)
+        .input('storageKey', sql.VarChar(500), storageKey)
+        .input('mimeType', sql.VarChar(100), mimeType)
+        .input('fileSize', sql.Int, evidence.size)
+        .input('uploadedBy', sql.VarChar(80), String(user.id))
+        .query<{ id: number }>(`
+          INSERT INTO documents (
+            student_id, internship_id, document_type, title, file_name, storage_key,
+            mime_type, file_size_bytes, status, uploaded_by, created_at
+          )
+          OUTPUT INSERTED.id
+          VALUES (
+            @studentId, @internshipId, @documentType, @title, @fileName, @storageKey,
+            @mimeType, @fileSize, 'pending', @uploadedBy, GETUTCDATE()
+          )
+        `)
+      evidenceDocumentId = evidenceResult.recordset[0].id
+      await transaction.commit()
+    } catch (error) {
+      await transaction.rollback()
+      throw error
+    }
+
+    await notifyFacultyReviewers(pool, studentId, evidenceDocumentId, evidenceDocumentType)
+    return NextResponse.json({
+      reference: `SF-${internshipId.toString().padStart(6, '0')}`,
+      submittedAt: new Date().toISOString(),
+    }, { status: 201 })
+  } catch (error) {
+    await rm(target, { force: true })
+    throw error
+  }
 }
 
 async function uploadDocument(request: NextRequest, kind: string) {
@@ -226,26 +605,7 @@ async function uploadDocument(request: NextRequest, kind: string) {
         VALUES (@studentId, @kind, @fileName, @fileName, @storageKey, @mimeType, @fileSize, 'pending', @uploadedBy, GETUTCDATE())
       `)
     if (kind !== 'resume') {
-      const reviewers = await pool.request()
-        .input('studentId', sql.Int, studentId)
-        .query<{ id: number }>(`
-          SELECT DISTINCT u.id
-          FROM students s
-          INNER JOIN faculty f ON f.department_id = s.department_id
-          INNER JOIN users u ON u.id = f.user_id
-          WHERE s.id = @studentId AND f.is_active = 1 AND f.is_verified = 1 AND u.is_active = 1
-        `)
-      await notify({
-        role: 'admin',
-        userIds: reviewers.recordset.map((reviewer) => reviewer.id),
-        type: 'verification',
-        category: 'experiences',
-        title: 'New submission waiting for verification',
-        message: `A student submitted ${kind.replaceAll('_', ' ')} documentation for review.`,
-        link: '/notifications',
-        dedupeKey: `document-submitted:${result.recordset[0].id}`,
-        sendEmail: true,
-      })
+      await notifyFacultyReviewers(pool, studentId, result.recordset[0].id, kind)
     }
     return NextResponse.json({
       document: {
@@ -293,6 +653,15 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
   try {
     const { path: routePath } = await context.params
     if (routePath.length === 1 && routePath[0] === 'me') return await getAccount(request)
+    if (routePath.length === 1 && routePath[0] === 'internships') {
+      return NextResponse.json({ internships: await getPublishedInternships(request) })
+    }
+    if (routePath.length === 2 && routePath[0] === 'internships') {
+      const internships = await getPublishedInternships(request, routePath[1])
+      const internship = internships[0]
+      if (!internship) throw new ApiError('Internship not found.', 404)
+      return NextResponse.json({ internship })
+    }
     if (routePath.length === 1 && routePath[0] === 'verifications') {
       return NextResponse.json(await getVerifications(await authenticate(request)))
     }
@@ -321,6 +690,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
   const { path: routePath } = await context.params
   if (routePath[0] === 'quiz') return postQuizRoute(request, routePath)
   try {
+    if (routePath.length === 3 && routePath[0] === 'me' && routePath[1] === 'internships' && routePath[2] === 'self-found') {
+      return await submitSelfFoundInternship(request)
+    }
     if (routePath.length === 3 && routePath[0] === 'me' && routePath[1] === 'documents') {
       return await uploadDocument(request, routePath[2])
     }

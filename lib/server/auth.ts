@@ -3,7 +3,6 @@ import { SignJWT, jwtVerify } from 'jose'
 import type { NextRequest } from 'next/server'
 
 import { ApiError } from '@/lib/server/http'
-import { getPool, sql } from '@/lib/server/db'
 
 const ACCESS_TOKEN_COOKIE = 'internhub_access_token'
 const PASSWORD_COST = 12
@@ -73,6 +72,7 @@ export async function authenticate(request: NextRequest): Promise<CurrentUser> {
     throw new ApiError('Invalid authentication token.', 401)
   }
 
+  const { getPool, sql } = await import('@/lib/server/db')
   const pool = await getPool()
   const result = await pool
     .request()

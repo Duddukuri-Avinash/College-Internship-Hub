@@ -1,6 +1,9 @@
-import sql, { type config as SqlConfig } from 'mssql/msnodesqlv8'
+import sql, { type config as SqlConfig } from 'mssql'
 
 type NativeSqlConfig = SqlConfig & { connectionString: string }
+type DatabaseConfig =
+  | { provider: 'msnodesqlv8'; config: NativeSqlConfig }
+  | { provider: 'tedious'; config: SqlConfig }
 
 declare global {
   // eslint-disable-next-line no-var
@@ -24,7 +27,7 @@ function nativeConfig(connectionString: string, url: URL): NativeSqlConfig {
   }
 }
 
-function databaseConfig(): NativeSqlConfig {
+function databaseConfig(): DatabaseConfig {
   const value = process.env.DATABASE_URL
   if (!value) throw new Error('DATABASE_URL is required.')
 
@@ -41,7 +44,7 @@ function databaseConfig(): NativeSqlConfig {
 
   const connectionString = url.searchParams.get('odbc_connect')
   if (connectionString) {
-    return nativeConfig(connectionString, url)
+    return { provider: 'msnodesqlv8', config: nativeConfig(connectionString, url) }
   }
 
   const database = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
@@ -58,11 +61,49 @@ function databaseConfig(): NativeSqlConfig {
   }
   const enabled = (value: string | undefined, defaultValue: boolean) =>
     value === undefined ? defaultValue : ['yes', 'true', '1'].includes(value.toLowerCase())
+
+  if (Boolean(url.username) !== Boolean(url.password)) {
+    throw new Error('DATABASE_URL must include both a SQL Server username and password.')
+  }
+
+  if (url.username && url.password) {
+    if (enabled(queryValue('trusted_connection'), false)) {
+      throw new Error('DATABASE_URL cannot combine SQL credentials with trusted_connection.')
+    }
+
+    const instanceName = queryValue('instanceName')
+    return {
+      provider: 'tedious',
+      config: {
+        server: url.hostname,
+        ...(url.port ? { port: Number(url.port) } : {}),
+        database,
+        user: decodeURIComponent(url.username),
+        password: decodeURIComponent(url.password),
+        connectionTimeout: 15_000,
+        requestTimeout: 15_000,
+        pool: {
+          max: 10,
+          min: 0,
+          idleTimeoutMillis: 30_000,
+        },
+        options: {
+          encrypt: enabled(queryValue('encrypt'), true),
+          trustServerCertificate: enabled(queryValue('trustservercertificate'), false),
+          ...(instanceName ? { instanceName } : {}),
+        },
+      },
+    }
+  }
+
   const odbcValue = (value: string) => `{${value.replace(/}/g, '}}')}}`
   const trustedConnection = enabled(
     queryValue('trusted_connection'),
-    !url.username && !url.password,
+    true,
   )
+  if (!trustedConnection) {
+    throw new Error('DATABASE_URL must include SQL credentials unless trusted_connection is enabled.')
+  }
   const driver = queryValue('driver') ?? 'ODBC Driver 18 for SQL Server'
   const server = `${url.hostname}${url.port ? `,${url.port}` : ''}`
   const parts = [
@@ -76,13 +117,18 @@ function databaseConfig(): NativeSqlConfig {
     `TrustServerCertificate=${enabled(queryValue('trustservercertificate'), false) ? 'yes' : 'no'}`,
   ].filter(Boolean)
 
-  return nativeConfig(parts.join(';'), url)
+  return { provider: 'msnodesqlv8', config: nativeConfig(parts.join(';'), url) }
+}
+
+async function connectPool(): Promise<sql.ConnectionPool> {
+  const { provider, config } = databaseConfig()
+  const driver = provider === 'msnodesqlv8' ? await import('mssql/msnodesqlv8') : sql
+  return new driver.ConnectionPool(config).connect()
 }
 
 export function getPool(): Promise<sql.ConnectionPool> {
   if (!globalThis.internHubSqlPool) {
-    globalThis.internHubSqlPool = new sql.ConnectionPool(databaseConfig())
-      .connect()
+    globalThis.internHubSqlPool = connectPool()
       .catch((error: unknown) => {
         globalThis.internHubSqlPool = undefined
         throw error

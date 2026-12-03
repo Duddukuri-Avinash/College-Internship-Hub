@@ -104,7 +104,7 @@ export function Chip({ children }: { children: ReactNode }) {
   return <span className="rounded-md bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground">{children}</span>
 }
 
-export function Modal({ open, onClose, title, description, children, footer, size = 'md' }: { open: boolean; onClose: () => void; title: string; description?: string; children: ReactNode; footer?: ReactNode; size?: 'md' | 'lg' }) {
+export function Modal({ open, onClose, title, description, children, footer, size = 'md' }: { open: boolean; onClose: () => void; title: string; description?: string; children: ReactNode; footer?: ReactNode; size?: 'md' | 'lg' | 'full' }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const d = ref.current
@@ -117,11 +117,14 @@ export function Modal({ open, onClose, title, description, children, footer, siz
       ref={ref}
       onClose={onClose}
       onClick={(e) => e.target === ref.current && onClose()}
-      className={cn('m-auto w-[calc(100%-2rem)] rounded-xl border bg-card p-0 text-card-foreground shadow-xl backdrop:bg-foreground/40 backdrop:backdrop-blur-sm', size === 'lg' ? 'max-w-3xl' : 'max-w-lg')}
+      className={cn(
+        'm-auto w-[calc(100%-2rem)] rounded-xl border bg-card p-0 text-card-foreground shadow-xl backdrop:bg-foreground/40 backdrop:backdrop-blur-sm',
+        size === 'full' ? 'h-[94dvh] max-h-[94dvh] max-w-[96vw]' : size === 'lg' ? 'max-w-3xl' : 'max-w-lg',
+      )}
     >
       {open && (
-        <div className="flex max-h-[85vh] flex-col animate-in fade-in zoom-in-95 duration-200">
-          <div className="flex items-start justify-between gap-4 border-b p-5">
+        <div className={cn('flex flex-col animate-in fade-in zoom-in-95 duration-200', size === 'full' ? 'h-full max-h-full' : 'max-h-[85vh]')}>
+          <div className="flex shrink-0 items-start justify-between gap-4 border-b p-5">
             <div>
               <h2 className="font-semibold">{title}</h2>
               {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
@@ -130,8 +133,8 @@ export function Modal({ open, onClose, title, description, children, footer, siz
               <X className="size-4" />
             </button>
           </div>
-          <div className="overflow-y-auto p-5">{children}</div>
-          {footer && <div className="flex flex-wrap justify-end gap-2 border-t bg-muted/40 p-4">{footer}</div>}
+          <div className={cn('overflow-y-auto p-5', size === 'full' && 'min-h-0 flex-1 overflow-y-auto p-4 md:overflow-hidden md:p-5')}>{children}</div>
+          {footer && <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t bg-muted/40 p-4">{footer}</div>}
         </div>
       )}
     </dialog>

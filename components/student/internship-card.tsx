@@ -24,7 +24,7 @@ export function InternshipCard({ internship: i, onOpen }: { internship: Internsh
           </h3>
           <p className="text-sm text-muted-foreground">{i.company}</p>
         </div>
-        <MatchRing value={i.match} />
+        {i.source !== 'Self-Found' && <MatchRing value={i.match} />}
       </div>
 
       <div className="mt-3 flex flex-wrap gap-1.5">
@@ -60,7 +60,9 @@ export function InternshipCard({ internship: i, onOpen }: { internship: Internsh
 
       <div className="mt-4 flex items-center justify-between border-t pt-3">
         <p className="text-xs text-muted-foreground">
-          Eligible: {i.branches.join(', ')} · Year {i.years.join(', ')} · CGPA {i.minCgpa}+
+          {i.source === 'Self-Found'
+            ? `Eligibility: ${i.eligibility || 'Open to all students'}`
+            : `Eligible: ${i.branches.join(', ')} · Year ${i.years.join(', ')} · CGPA ${i.minCgpa}+`}
         </p>
         <Bookmark className="size-4 text-muted-foreground" aria-hidden="true" />
       </div>

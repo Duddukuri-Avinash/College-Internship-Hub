@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -35,6 +36,16 @@ class StudentDetailsUpdate(BaseModel):
     domain: str = Field(default="", max_length=150)
     mode: str = Field(default="", max_length=40)
     location: str = Field(default="", max_length=150)
+    dob: date | None = None
+    gender: str = Field(default="", max_length=20)
+    address: str = Field(default="", max_length=1000)
+
+    @field_validator("dob")
+    @classmethod
+    def dob_not_in_future(cls, value: date | None) -> date | None:
+        if value is not None and value > date.today():
+            raise ValueError("Date of birth cannot be in the future.")
+        return value
 
 
 def _student_for_user(db: Session, user: User) -> Student:
@@ -73,6 +84,9 @@ def _account(student: Student, user: User, resume: Document | None) -> dict[str,
         "domain": student.preferred_domain or "",
         "mode": student.preferred_mode or "",
         "location": student.preferred_location or "",
+        "dob": student.dob.isoformat() if student.dob else "",
+        "gender": student.gender or "",
+        "address": student.address or "",
         "resume": _document(resume) if resume else None,
     }
 
@@ -109,6 +123,13 @@ def update_student_account(
     student.preferred_domain = input.domain.strip() or None
     student.preferred_mode = input.mode.strip() or None
     student.preferred_location = input.location.strip() or None
+    sent = input.model_fields_set
+    if "dob" in sent:
+        student.dob = input.dob
+    if "gender" in sent:
+        student.gender = input.gender.strip() or None
+    if "address" in sent:
+        student.address = input.address.strip() or None
     db.commit()
     return {"status": "updated"}
 

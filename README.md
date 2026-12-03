@@ -4,14 +4,20 @@ InternHub is a college internship ecosystem for R.V.R & J.C College of Engineeri
 
 ## Local setup
 
-1. Install Node.js 20.9 or newer, Microsoft SQL Server, and Microsoft ODBC Driver 17 or 18. On Windows, run the Next.js server under an account authorized to use SQL Server Windows Authentication when using `Trusted_Connection`.
+1. Install Node.js 20.9 or newer and Microsoft SQL Server. For Windows Integrated Authentication, install Microsoft ODBC Driver 17 or 18 and run the Next.js server under an authorized Windows account. SQL Authentication uses the standard JavaScript SQL Server driver and does not require the ODBC driver.
 2. Install JavaScript dependencies:
 
    ```powershell
    npm install
    ```
 
-3. Copy `.env.example` to `.env.local` in the project root. Set `DATABASE_URL` to the SQL Server URL, `JWT_SECRET_KEY` to a random value of at least 32 characters, and `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` as needed. The Next.js server connects directly to SQL Server using the existing `mssql+pyodbc://` URL, including `odbc_connect` URLs for Windows integrated authentication.
+3. Copy `.env.example` to `.env.local` in the project root. Set `DATABASE_URL` to the SQL Server URL, `JWT_SECRET_KEY` to a random value of at least 32 characters, and `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` as needed. For SQL Authentication, enable SQL Server mixed-mode authentication, create a least-privilege SQL login mapped to the `internhub` database, and set `DATABASE_URL` in this format:
+
+   ```text
+   mssql://internhub_app:YOUR_URL_ENCODED_PASSWORD@localhost:1433/internhub?encrypt=true&trustServerCertificate=true
+   ```
+
+   URL-encode special characters in the username or password. SQL Authentication uses the JavaScript SQL Server driver; Windows Integrated Authentication remains available through the existing `mssql+pyodbc://` or `odbc_connect` URL format and requires the ODBC driver.
    For skill quizzes, set `GEMINI_API_KEY`. `GEMINI_MODEL` selects the shared primary model and defaults to `gemini-3.1-flash-lite`. For market-roadmap research, set the separate server-only `ROADMAP_GEMINI_API_KEY`; it never falls back to the quiz API key. Roadmap research uses the Interactions API with Google Search grounding. If Google rejects that tool, the server retries the model without it. `GEMINI_FALLBACK_MODEL` selects the roadmap fallback model and defaults to `gemini-flash-lite-latest`. The primary model is retried up to three times on HTTP 429 or 503 responses before the fallback is tried. For GitHub sign-in and verification, set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_REDIRECT_URI` to `http://localhost:3000/api/github/callback`. `GITHUB_API_TOKEN` is optional and can raise GitHub API rate limits. Register that callback URL in the GitHub OAuth app.
 
    To connect Gemini:
@@ -21,7 +27,7 @@ InternHub is a college internship ecosystem for R.V.R & J.C College of Engineeri
    3. Set `GEMINI_MODEL=gemini-3.1-flash-lite` and `GEMINI_FALLBACK_MODEL=gemini-flash-lite-latest`, or select other Interactions API models enabled for your account. `GEMINI_MODEL` is shared with skill quizzes; roadmap calls use the separate `ROADMAP_GEMINI_API_KEY`.
    4. Restart the Next.js server. The first quiz for each skill and level creates a Gemini-generated question bank; later attempts reuse the stored bank.
    5. Select Beginner, Intermediate, or Advanced in Skill Roadmap before starting a quiz. The selected level is included in the generation prompt and cached separately.
-4. Create or update the SQL Server schema using the existing migration history. The Python backend has been replaced, but the Alembic migrations remain the schema history for existing installations. Apply the latest migration (`009_filter_null_verification_skills`) to enable notifications and allow multiple document reviews per student:
+4. Create or update the SQL Server schema using the existing migration history. The Python backend has been replaced, but the Alembic migrations remain the schema history for existing installations. Apply the latest migration (`014_missing_feature_persistence`) to enable notifications, persist student-submitted internships, store student roll numbers with notifications, remove derived profile/readiness score columns, and add persistence structures for requests and announcement delivery:
 
    ```powershell
    cd backend
@@ -29,7 +35,7 @@ InternHub is a college internship ecosystem for R.V.R & J.C College of Engineeri
    alembic upgrade head
    ```
 
-   This migration setup is only needed to create or update the database schema; the application itself no longer requires Python or a separate API server. Migration `007_password_reset_tokens` enables password recovery emails, `008_notifications` creates notification and preference tables, and `009_filter_null_verification_skills` fixes uniqueness for skill verifications without blocking document-review records.
+   This migration setup is only needed to create or update the database schema; the application itself no longer requires Python or a separate API server. Migration `007_password_reset_tokens` enables password recovery emails, `008_notifications` creates notification and preference tables, `009_filter_null_verification_skills` fixes uniqueness for skill verifications without blocking document-review records, `010_self_found_internships` adds student ownership and eligibility for self-found listings, `011_readable_notification_recipients` adds a readable notification-recipient view, `012_notification_student_roll_number` adds and backfills the nullable `student_roll_number` column while retaining `user_id`, `013_remove_derived_student_scores` removes the calculated `profile_completion` and `readiness_score` columns, and `014_missing_feature_persistence` extends announcement targeting and delivery tracking and creates student request and message tables. Profile completion and readiness are recalculated from saved student details and resume data when needed.
    For email, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM` in `.env.local`. For Gmail, use an App Password rather than your regular account password. Restart Next.js after changing environment variables. Password recovery links expire after 30 minutes. Faculty and admin announcements create in-app notifications and send email according to each recipient's saved notification preferences. Scheduled admin emails are unavailable in local mode because there is no background scheduler.
    India market research refreshes when no successful snapshot exists from the previous 24 hours and replaces the curated roles with 25 ranked roles based on recent hiring demand, with role-specific technical skills. Saved snapshots include Google Search citations. Failed refreshes are retried after one minute; after the primary model retries and the fallback model fail, the curated roadmap remains available.
 5. Start the application:

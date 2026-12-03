@@ -13,6 +13,7 @@ from app.config import settings
 from app.database import get_db
 from app.models import Document, Faculty, InternshipApplication, Student, User, UserRole, Verification
 from app.routers.auth import current_user
+from app.student_metrics import internship_readiness
 
 router = APIRouter()
 
@@ -90,7 +91,18 @@ def faculty_students(user: User = Depends(current_user), db: Session = Depends(g
                 "year": row.year,
                 "section": row.section or "A",
                 "cgpa": row.cgpa or 0,
-                "readiness": row.readiness_score,
+                "readiness": internship_readiness(
+                    skills=row.skills or [],
+                    languages=row.programming_languages or [],
+                    tools=row.tools or [],
+                    certifications=row.certifications or [],
+                    linkedin=row.linked_in,
+                    github=row.github,
+                    domain=row.preferred_domain,
+                    mode=row.preferred_mode,
+                    location=row.preferred_location,
+                    has_resume=bool(row.resume_file_name or any(document.document_type == "resume" for document in row.documents)),
+                ),
                 "status": (
                     "Completed"
                     if any(application.status == "Completed" for application in row.applications)

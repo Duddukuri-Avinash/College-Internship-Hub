@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse } from '@/lib/server/http'
+import { getInternshipReadiness } from '@/lib/student-metrics'
 
 type StudentRow = {
   id: number
@@ -13,10 +14,18 @@ type StudentRow = {
   year: number
   section: string | null
   cgpa: number | null
-  readiness_score: number
   email: string
   phone: string | null
   skills: string | string[] | null
+  programming_languages: string | string[] | null
+  tools: string | string[] | null
+  certifications: string | string[] | null
+  linked_in: string | null
+  github: string | null
+  preferred_domain: string | null
+  preferred_mode: string | null
+  preferred_location: string | null
+  has_resume: boolean
 }
 
 type ApplicationRow = {
@@ -52,6 +61,23 @@ function jsonArray(value: string | string[] | null): string[] {
   return parsed.filter((item): item is string => typeof item === 'string')
 }
 
+function getStudentReadiness(student: StudentRow) {
+  return getInternshipReadiness({
+    branch: student.branch,
+    year: student.year,
+    section: student.section ?? 'Unassigned',
+    skills: jsonArray(student.skills),
+    languages: jsonArray(student.programming_languages),
+    tools: jsonArray(student.tools),
+    certifications: jsonArray(student.certifications),
+    linkedin: student.linked_in ?? '',
+    github: student.github ?? '',
+    domain: student.preferred_domain ?? '',
+    mode: student.preferred_mode ?? '',
+    location: student.preferred_location ?? '',
+  }, student.has_resume)
+}
+
 function verificationStatus(value: string) {
   return ({
     pending: 'Pending',
@@ -75,7 +101,12 @@ export async function GET(request: NextRequest) {
     const [studentsResult, applicationsResult, documentsResult, verificationsResult] = await Promise.all([
       params().query<StudentRow>(`
         SELECT s.id, u.first_name, u.last_name, s.roll_number, s.branch, s.year, s.section,
-               s.cgpa, s.readiness_score, u.email, s.phone, s.skills
+               s.cgpa, u.email, s.phone, s.skills, s.programming_languages, s.tools,
+               s.certifications, s.linked_in, s.github, s.preferred_domain,
+               s.preferred_mode, s.preferred_location,
+               CASE WHEN EXISTS (
+                 SELECT 1 FROM documents d WHERE d.student_id = s.id AND d.document_type = 'resume'
+               ) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS has_resume
         FROM students s
         INNER JOIN users u ON u.id = s.user_id
         WHERE s.department_id = @departmentId OR s.branch = @departmentCode
@@ -129,7 +160,7 @@ export async function GET(request: NextRequest) {
           year: student.year,
           section: student.section ?? 'A',
           cgpa: student.cgpa ?? 0,
-          readiness: student.readiness_score,
+          readiness: getStudentReadiness(student),
           status: studentApplications.some((item) => item.status === 'Completed')
             ? 'Completed'
             : studentApplications.some((item) => item.status === 'Selected')

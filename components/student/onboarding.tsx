@@ -30,10 +30,13 @@ type Form = {
   domain: string
   mode: string
   location: string
+  dob: string
+  gender: string
+  address: string
   resume: string
 }
 
-const empty: Form = { branch: '', year: '', section: '', cgpa: '', skills: [], languages: [], tools: [], certifications: [], linkedin: '', github: '', domain: '', mode: '', location: '', resume: '' }
+const empty: Form = { branch: '', year: '', section: '', cgpa: '', skills: [], languages: [], tools: [], certifications: [], linkedin: '', github: '', domain: '', mode: '', location: '', dob: '', gender: '', address: '', resume: '' }
 
 export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View) => void; firstLogin: boolean; name?: string }) {
   const { account, resume: savedResume, loading, updateStudentDetails, uploadResume } = useStudentAccount()
@@ -56,6 +59,9 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
       domain: account.domain,
       mode: account.mode,
       location: account.location,
+      dob: account.dob,
+      gender: account.gender,
+      address: account.address,
       resume: savedResume?.fileName ?? current.resume,
     }))
   }, [account, savedResume])
@@ -117,6 +123,9 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
         domain: f.domain,
         mode: f.mode,
         location: f.location,
+        dob: f.dob,
+        gender: f.gender,
+        address: f.address,
       })
       toast.success('Profile details saved to Supabase.')
       navigate(f.resume ? { name: 'resume-analysis' } : { name: 'student-dashboard' })
@@ -144,6 +153,40 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
 
       <form onSubmit={save} className="grid gap-6 lg:grid-cols-3">
         <div className="flex flex-col gap-6 lg:col-span-2">
+          <Panel title="Personal details">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Date of birth" htmlFor="ob-dob">
+                <Input
+                  id="ob-dob"
+                  type="date"
+                  max={new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)}
+                  value={f.dob}
+                  onChange={(e) => set('dob', e.target.value)}
+                />
+              </Field>
+              <Field label="Gender" htmlFor="ob-gender">
+                <Input
+                  id="ob-gender"
+                  value={f.gender}
+                  maxLength={20}
+                  onChange={(e) => set('gender', e.target.value)}
+                  placeholder="Enter your gender"
+                />
+              </Field>
+              <Field label="Address" htmlFor="ob-address" className="sm:col-span-2">
+                <textarea
+                  id="ob-address"
+                  value={f.address}
+                  maxLength={1000}
+                  onChange={(e) => set('address', e.target.value)}
+                  placeholder="Enter your address"
+                  rows={3}
+                  className="w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                />
+              </Field>
+            </div>
+          </Panel>
+
           <Panel title="Academic details">
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <Field label="Branch" htmlFor="ob-branch">

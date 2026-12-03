@@ -4,6 +4,10 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { toast } from 'sonner'
 import type { AuthProfile } from '@/lib/supabase/auth'
 import { extractResumeSkills } from '@/lib/resume-skills'
+import {
+  getInternshipReadiness as calculateInternshipReadiness,
+  getProfileCompletion as calculateProfileCompletion,
+} from '@/lib/student-metrics'
 
 export type StudentAccount = {
   fullName: string
@@ -23,6 +27,9 @@ export type StudentAccount = {
   domain: string
   mode: string
   location: string
+  dob: string
+  gender: string
+  address: string
 }
 
 export type StudentResume = {
@@ -34,32 +41,11 @@ export type StudentResume = {
 }
 
 export function getProfileCompletion(account: StudentAccount | null, resume: StudentResume | null) {
-  if (!account) return 0
-  const sections = [
-    account.branch !== 'Unassigned' && account.year > 0 && account.section !== 'Unassigned',
-    account.skills.length > 0,
-    account.languages.length > 0,
-    account.tools.length > 0,
-    account.certifications.length > 0,
-    Boolean(account.linkedin && account.github),
-    Boolean(account.domain && account.mode && account.location),
-    Boolean(resume),
-  ]
-  return Math.round((sections.filter(Boolean).length / sections.length) * 100)
+  return calculateProfileCompletion(account, Boolean(resume))
 }
 
 export function getInternshipReadiness(account: StudentAccount | null, resume: StudentResume | null) {
-  if (!account) return 0
-  const signals = [
-    account.skills.length > 0,
-    account.languages.length > 0,
-    account.tools.length > 0,
-    Boolean(account.certifications.length),
-    Boolean(account.linkedin && account.github),
-    Boolean(account.domain && account.mode && account.location),
-    Boolean(resume),
-  ]
-  return Math.round((signals.filter(Boolean).length / signals.length) * 100)
+  return calculateInternshipReadiness(account, Boolean(resume))
 }
 
 type StudentAccountContextValue = {
@@ -81,6 +67,9 @@ type StudentAccountContextValue = {
     domain: string
     mode: string
     location: string
+    dob: string
+    gender: string
+    address: string
   }) => Promise<void>
   uploadResume: (file: File) => Promise<void>
   syncResumeSkills: () => Promise<string[]>
@@ -149,6 +138,9 @@ export function StudentAccountProvider({ profile, children }: { profile: AuthPro
     domain: string
     mode: string
     location: string
+    dob: string
+    gender: string
+    address: string
   }) => {
     const response = await fetch('/api/student/me', {
       method: 'PATCH',
@@ -167,6 +159,8 @@ export function StudentAccountProvider({ profile, children }: { profile: AuthPro
       domain: details.domain.trim(),
       mode: details.mode.trim(),
       location: details.location.trim(),
+      gender: details.gender.trim(),
+      address: details.address.trim(),
     } : current)
   }, [account?.phone])
 

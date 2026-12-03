@@ -9,7 +9,12 @@ import {
 } from '@/lib/server/notification-policy'
 
 export type { NotificationCategory } from '@/lib/server/notification-policy'
-type NotificationRecipient = { id: number; email: string; first_name: string }
+type NotificationRecipient = {
+  id: number
+  email: string
+  first_name: string
+  student_roll_number: string | null
+}
 
 export type NotifyInput = {
   userId?: number
@@ -66,10 +71,11 @@ export async function notify(input: NotifyInput): Promise<{ inAppSaved: number; 
     }
 
     const recipientResult = await request.query<NotificationRecipient & NotificationPreferences>(`
-      SELECT DISTINCT u.id, u.email, u.first_name,
+      SELECT DISTINCT u.id, u.email, u.first_name, s.roll_number AS student_roll_number,
              p.in_app_enabled, p.email_enabled,
              p.applications, p.experiences, p.internships, p.announcements, p.questions, p.account
       FROM users u
+      LEFT JOIN students s ON s.user_id = u.id
       LEFT JOIN notification_preferences p ON p.user_id = u.id
       WHERE u.is_active = 1 AND (${recipientFilters.join(' OR ')})
     `)
@@ -87,6 +93,7 @@ export async function notify(input: NotifyInput): Promise<{ inAppSaved: number; 
           const result = await pool
             .request()
             .input('userId', sql.Int, user.id)
+            .input('studentRollNumber', sql.VarChar(30), user.student_roll_number)
             .input('type', sql.VarChar(50), input.type)
             .input('category', sql.VarChar(30), input.category)
             .input('title', sql.NVarChar(200), input.title.trim())
@@ -99,9 +106,9 @@ export async function notify(input: NotifyInput): Promise<{ inAppSaved: number; 
                 SELECT 1 FROM notifications WHERE user_id = @userId AND dedupe_key = @dedupeKey
               )
               BEGIN
-                INSERT INTO notifications (user_id, type, category, title, message, link, metadata_json, dedupe_key)
+                INSERT INTO notifications (user_id, student_roll_number, type, category, title, message, link, metadata_json, dedupe_key)
                 OUTPUT INSERTED.id
-                VALUES (@userId, @type, @category, @title, @message, @link, @metadata, @dedupeKey)
+                VALUES (@userId, @studentRollNumber, @type, @category, @title, @message, @link, @metadata, @dedupeKey)
               END
             `)
           inserted = result.recordset.length > 0
