@@ -25,7 +25,7 @@ type Store = {
   opportunities: Opportunity[]
   saveOpportunity: (o: Opportunity) => void
   updateOpportunity: (id: string, patch: Partial<Opportunity>) => void
-  duplicateOpportunity: (id: string) => Opportunity | undefined
+  duplicateOpportunity: (id: string) => Promise<Opportunity | undefined> | undefined
   requests: StudentRequest[]
   updateRequest: (id: string, patch: Partial<StudentRequest>) => void
   replyRequest: (id: string, text: string) => void
@@ -44,6 +44,33 @@ export function FacultyStoreProvider({ children, enabled = true }: { children: R
   const [requests, setRequests] = useState(requestsSeed)
   const [announcements, setAnnouncements] = useState(announcementsSeed)
   const [verifications, setVerifications] = useState(verificationItems)
+
+  useEffect(() => {
+    if (!enabled) return
+    let active = true
+    void fetch('/api/faculty/opportunities', { cache: 'no-store' })
+      .then(async (response) => {
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error ?? 'Could not load faculty opportunities.')
+        return result as { opportunities: Opportunity[] }
+      })
+      .then((result) => {
+        if (!active) return
+        setOpportunities((current) => {
+          const byId = new Map(result.opportunities.map((opportunity) => [opportunity.id, opportunity]))
+          for (const opportunity of current) {
+            if (!byId.has(opportunity.id)) byId.set(opportunity.id, opportunity)
+          }
+          return [...byId.values()]
+        })
+      })
+      .catch((error: unknown) => {
+        if (active) toast.error(error instanceof Error ? error.message : 'Could not load faculty opportunities.')
+      })
+    return () => {
+      active = false
+    }
+  }, [enabled])
 
   useEffect(() => {
     if (!enabled) return
@@ -77,9 +104,18 @@ export function FacultyStoreProvider({ children, enabled = true }: { children: R
       duplicateOpportunity: (id) => {
         const src = opportunities.find((o) => o.id === id)
         if (!src) return
-        const copy: Opportunity = { ...src, id: `o${Date.now()}`, role: `${src.role} (copy)`, status: 'Draft', interested: [], postedOn: TODAY }
-        setOpportunities((list) => [copy, ...list])
-        return copy
+        const draft: Opportunity = { ...src, id: '', role: `${src.role} (copy)`, status: 'Draft', interested: [], postedOn: TODAY }
+        return fetch('/api/faculty/opportunities', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(draft),
+        }).then(async (response) => {
+          const result = await response.json()
+          if (!response.ok) throw new Error(result.error ?? 'Could not duplicate opportunity.')
+          const copy = result.opportunity as Opportunity
+          setOpportunities((list) => [copy, ...list])
+          return copy
+        })
       },
       requests,
       updateRequest: (id, patch) => setRequests((list) => list.map((r) => (r.id === id ? { ...r, ...patch } : r))),

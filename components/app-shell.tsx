@@ -125,8 +125,13 @@ export function AppShell({ role, profile, view, onNavigate, onBack, canGoBack, o
       if (!isRead) await markRead(id)
       setNotifOpen(false)
       if (link && /^https?:\/\//i.test(link)) window.open(link, '_blank', 'noopener,noreferrer')
-      else if (!link || link === '/notifications') onNavigate({ name: 'notifications' })
-      else if (link.startsWith('/')) window.location.assign(link)
+      else if (link === '/notifications') onNavigate({ name: 'notifications' })
+      else if (link) {
+        const internshipMatch = link.match(/^\/internships\/([1-9]\d*)$/)
+        if (internshipMatch) onNavigate({ name: 'internship', id: internshipMatch[1] })
+        else if (link.startsWith('/')) window.location.assign(link)
+      }
+      else onNavigate({ name: 'notifications' })
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not open notification.')
     }

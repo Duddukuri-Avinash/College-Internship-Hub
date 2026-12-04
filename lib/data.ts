@@ -18,6 +18,7 @@ export type Internship = {
   mode: Mode
   location: string
   stipend: number
+  stipendMax?: number | null
   deadline: string
   source: Source
   branches: string[]
@@ -133,6 +134,7 @@ export const verificationQueue: {
   location?: string | null
   duration?: string | null
   stipend?: number | null
+  stipendMax?: number | null
   deadline?: string | null
   applicationLink?: string | null
 }[] = []

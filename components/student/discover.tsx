@@ -24,23 +24,39 @@ export function Discover({ navigate }: { navigate: (v: View) => void }) {
 
   useEffect(() => {
     let active = true
-    void fetch('/api/student/internships', { cache: 'no-store' })
-      .then(async (response) => {
-        const result = await response.json()
-        if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to load internships.')
-        return result as { internships: Internship[] }
-      })
-      .then((result) => {
-        if (active) setPublishedInternships(result.internships)
-      })
-      .catch((error: unknown) => {
-        if (active) toast.error(error instanceof Error ? error.message : 'Unable to load internships.')
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
+    let requestId = 0
+    let controller: AbortController | null = null
+    const load = () => {
+      requestId += 1
+      const currentRequestId = requestId
+      controller?.abort()
+      controller = new AbortController()
+      setLoading(true)
+      void fetch('/api/student/internships', { cache: 'no-store', signal: controller.signal })
+        .then(async (response) => {
+          const result = await response.json()
+          if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to load internships.')
+          return result as { internships: Internship[] }
+        })
+        .then((result) => {
+          if (active && currentRequestId === requestId) setPublishedInternships(result.internships)
+        })
+        .catch((error: unknown) => {
+          if (active && currentRequestId === requestId && !(error instanceof DOMException && error.name === 'AbortError')) {
+            toast.error(error instanceof Error ? error.message : 'Unable to load internships.')
+          }
+        })
+        .finally(() => {
+          if (active && currentRequestId === requestId) setLoading(false)
+        })
+    }
+
+    load()
+    window.addEventListener('focus', load)
     return () => {
       active = false
+      controller?.abort()
+      window.removeEventListener('focus', load)
     }
   }, [])
 

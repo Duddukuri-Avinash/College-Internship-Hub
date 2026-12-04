@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Clock, Plus, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { FileDrop, PageHeader, Panel, VerifyBadge, selectClass } from '@/components/shared'
 import { Field, TagInput } from '@/components/student/form-bits'
 import { formatDate } from '@/lib/data'
+import type { InternshipLinkPreview } from '@/lib/internship-link-preview-types'
 import type { View } from '@/components/app-shell'
 import { cn } from '@/lib/utils'
 
@@ -21,13 +22,28 @@ type Form = {
   mode: string
   duration: string
   stipend: string
+  stipendMax: string
   url: string
   deadline: string
   evidenceType: string
   evidenceFile: string
 }
 
-const blank: Form = { company: '', role: '', description: '', skills: [], eligibility: '', location: '', mode: 'On-site', duration: '', stipend: '', url: '', deadline: '', evidenceType: 'Offer letter', evidenceFile: '' }
+const blank: Form = { company: '', role: '', description: '', skills: [], eligibility: '', location: '', mode: 'On-site', duration: '', stipend: '', stipendMax: '', url: '', deadline: '', evidenceType: 'Offer letter', evidenceFile: '' }
+type AutoFillField = 'company' | 'role' | 'description' | 'skills' | 'location' | 'mode' | 'duration' | 'stipend' | 'stipendMax' | 'deadline'
+
+const autoFillFieldNames: AutoFillField[] = [
+  'company',
+  'role',
+  'description',
+  'skills',
+  'location',
+  'mode',
+  'duration',
+  'stipend',
+  'stipendMax',
+  'deadline',
+]
 
 const timeline = [
   { label: 'Submitted', note: 'Sent to your faculty coordinator', done: true },
@@ -42,10 +58,164 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
   const [submitted, setSubmitted] = useState<{ ref: string; form: Form; at: string } | null>(null)
   const [submitError, setSubmitError] = useState('')
   const [submitting, setSubmitting] = useState(false)
-  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((p) => ({ ...p, [k]: v }))
+  const [previewEnabled, setPreviewEnabled] = useState(false)
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewMessage, setPreviewMessage] = useState('')
+  const automaticFields = useRef(new Set<AutoFillField>())
+  const manualFields = useRef(new Set<AutoFillField>())
+  const skipInitialPreview = useRef(true)
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => {
+    if (autoFillFieldNames.includes(k as AutoFillField)) {
+      manualFields.current.add(k as AutoFillField)
+      automaticFields.current.delete(k as AutoFillField)
+    }
+    setF((p) => ({ ...p, [k]: v }))
+  }
+
+  useEffect(() => {
+    if (skipInitialPreview.current) {
+      skipInitialPreview.current = false
+      return
+    }
+    if (!previewEnabled) return
+
+    const url = f.url.trim()
+    if (!url || url.length > 500) return
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(url)
+    } catch {
+      return
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') return
+
+    let active = true
+    let controller: AbortController | null = null
+    const timer = window.setTimeout(() => {
+      controller = new AbortController()
+      setPreviewLoading(true)
+      setPreviewMessage('Reading details from the link…')
+      void fetch('/api/faculty/opportunities/preview', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url }),
+        signal: controller.signal,
+      })
+        .then(async (response) => {
+          const result = await response.json()
+          if (!response.ok) throw new Error(result.error ?? 'Could not read details from this link.')
+          return result as { preview: InternshipLinkPreview }
+        })
+        .then(({ preview }) => {
+          if (!active) return
+          const textFields: Exclude<AutoFillField, 'mode' | 'skills'>[] = [
+            'company',
+            'role',
+            'description',
+            'location',
+            'duration',
+            'stipend',
+            'stipendMax',
+            'deadline',
+          ]
+          setErrors((current) => {
+            const next = { ...current }
+            delete next.url
+            for (const field of textFields) {
+              if (preview[field]?.trim() && !manualFields.current.has(field)) delete next[field]
+            }
+            if (preview.skills && !manualFields.current.has('skills')) delete next.skills
+            return next
+          })
+          setF((current) => {
+            const next = { ...current }
+            for (const field of textFields) {
+              const value = preview[field]
+              if (!value?.trim() || manualFields.current.has(field)) continue
+              if (automaticFields.current.has(field) || !current[field].trim()) {
+                next[field] = value
+                automaticFields.current.add(field)
+              }
+            }
+            const skills = preview.skills
+              ?.split(',')
+              .map((skill) => skill.trim())
+              .filter(Boolean)
+            if (
+              skills?.length
+              && !manualFields.current.has('skills')
+              && (automaticFields.current.has('skills') || !current.skills.length)
+            ) {
+              next.skills = [...new Set(skills)]
+              automaticFields.current.add('skills')
+            }
+            if (
+              preview.mode
+              && !manualFields.current.has('mode')
+              && (automaticFields.current.has('mode') || current.mode === 'On-site')
+            ) {
+              next.mode = preview.mode
+              automaticFields.current.add('mode')
+            }
+            return next
+          })
+          setPreviewMessage('Available details were filled where possible. Review them before submitting.')
+        })
+        .catch((error: unknown) => {
+          if (active && !(error instanceof DOMException && error.name === 'AbortError')) {
+            setPreviewMessage(error instanceof Error ? error.message : 'Could not read details from this link. You can enter them manually.')
+          }
+        })
+        .finally(() => {
+          if (active) setPreviewLoading(false)
+        })
+    }, 700)
+
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+      controller?.abort()
+    }
+  }, [f.url, previewEnabled])
+
+  const setUrl = (value: string) => {
+    const previousUrl = f.url.trim()
+    if (value.trim() !== previousUrl) {
+      const previousAutomaticFields = new Set(automaticFields.current)
+      automaticFields.current.clear()
+      setF((current) => {
+        const next = { ...current, url: value }
+        for (const field of autoFillFieldNames) {
+          if (!previousAutomaticFields.has(field) || manualFields.current.has(field)) continue
+          if (field === 'mode') next.mode = 'On-site'
+          else if (field === 'skills') next.skills = []
+          else next[field] = ''
+        }
+        return next
+      })
+      setPreviewEnabled(true)
+    } else {
+      setF((current) => ({ ...current, url: value }))
+    }
+    let canPreview = false
+    try {
+      const url = new URL(value.trim())
+      canPreview = value.trim().length <= 500 && (url.protocol === 'http:' || url.protocol === 'https:')
+    } catch {
+      canPreview = false
+    }
+    setPreviewLoading(canPreview && value.trim() !== previousUrl)
+    setPreviewMessage(canPreview && value.trim() !== previousUrl ? 'Checking link details…' : '')
+    setErrors((current) => {
+      const next = { ...current }
+      delete next.url
+      return next
+    })
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
+    if (previewLoading) return
     const er: Record<string, string> = {}
     if (!f.company.trim()) er.company = 'Required'
     if (!f.role.trim()) er.role = 'Required'
@@ -53,6 +223,8 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
     if (!f.skills.length) er.skills = 'Add at least one skill.'
     if (!f.location.trim()) er.location = 'Required'
     if (!f.duration.trim()) er.duration = 'Required'
+    if (f.stipendMax && !f.stipend) er.stipendMax = 'Enter the minimum stipend first.'
+    else if (f.stipend && f.stipendMax && Number(f.stipendMax) < Number(f.stipend)) er.stipendMax = 'Maximum stipend must be at least the minimum.'
     if (!f.url.trim()) er.url = 'An application link is required.'
     else if (!/^https?:\/\/.+\..+/.test(f.url.trim())) er.url = 'Enter a full link starting with https://'
     if (!f.deadline) er.deadline = 'Required'
@@ -73,6 +245,7 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
       body.append('mode', f.mode)
       body.append('duration', f.duration)
       body.append('stipend', f.stipend)
+      body.append('stipendMax', f.stipendMax)
       body.append('url', f.url)
       body.append('deadline', f.deadline)
       body.append('evidenceType', f.evidenceType)
@@ -138,7 +311,7 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
               {[
                 ['Location', `${s.location} · ${s.mode}`],
                 ['Duration', s.duration],
-                ['Stipend', s.stipend ? `₹${Number(s.stipend).toLocaleString('en-IN')} / month` : 'Unpaid / not stated'],
+                ['Stipend', s.stipend ? `₹${Number(s.stipend).toLocaleString('en-IN')}${s.stipendMax ? `–₹${Number(s.stipendMax).toLocaleString('en-IN')}` : ''} / month` : 'Unpaid / not stated'],
                 ['Deadline', formatDate(s.deadline)],
                 ['Skills', s.skills.join(', ')],
                 ['Eligibility', s.eligibility || 'Not specified'],
@@ -157,6 +330,8 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
                   setSubmitted(null)
                   setF(blank)
                   setEvidence(null)
+                  automaticFields.current.clear()
+                  manualFields.current.clear()
                   setSubmitError('')
                 }}
               >
@@ -233,12 +408,18 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
               <Field label="Duration" htmlFor="sf-dur" error={errors.duration}>
                 <Input id="sf-dur" value={f.duration} onChange={(e) => set('duration', e.target.value)} placeholder="e.g. 8 weeks" className="h-9" aria-invalid={!!errors.duration || undefined} />
               </Field>
-              <Field label="Stipend (₹ / month)" htmlFor="sf-stipend">
+              <Field label="Minimum stipend (₹ / month)" htmlFor="sf-stipend">
                 <Input id="sf-stipend" type="number" min={0} value={f.stipend} onChange={(e) => set('stipend', e.target.value)} placeholder="15000" className="h-9" />
               </Field>
-              <Field label="Application URL (required)" htmlFor="sf-url" error={errors.url}>
-                <Input id="sf-url" type="url" value={f.url} onChange={(e) => set('url', e.target.value)} placeholder="https://" className="h-9" aria-invalid={!!errors.url || undefined} />
+              <Field label="Maximum stipend (optional)" htmlFor="sf-stipend-max" error={errors.stipendMax}>
+                <Input id="sf-stipend-max" type="number" min={0} value={f.stipendMax} onChange={(e) => set('stipendMax', e.target.value)} placeholder="5000" className="h-9" aria-invalid={!!errors.stipendMax || undefined} />
               </Field>
+              <Field label="Application URL (required)" htmlFor="sf-url" error={errors.url}>
+                <Input id="sf-url" type="url" value={f.url} onChange={(e) => setUrl(e.target.value)} placeholder="Paste an internship link" className="h-9" aria-invalid={!!errors.url || undefined} />
+              </Field>
+              <p className="text-xs text-muted-foreground sm:col-span-2" role="status" aria-live="polite">
+                {previewLoading ? 'Reading details from the link…' : previewMessage}
+              </p>
               <Field label="Deadline" htmlFor="sf-deadline" error={errors.deadline}>
                 <Input id="sf-deadline" type="date" value={f.deadline} onChange={(e) => set('deadline', e.target.value)} className="h-9" aria-invalid={!!errors.deadline || undefined} />
               </Field>
@@ -293,8 +474,8 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
               <li>Verified listings appear to eligible students as Self-Found.</li>
               <li>The company does not need an account or portal.</li>
             </ul>
-            <Button type="submit" className="mt-5 w-full" disabled={submitting}>
-              {submitting ? 'Submitting…' : 'Submit for verification'}
+            <Button type="submit" className="mt-5 w-full" disabled={submitting || previewLoading}>
+              {submitting ? 'Submitting…' : previewLoading ? 'Reading link…' : 'Submit for verification'}
             </Button>
           </Panel>
         </div>

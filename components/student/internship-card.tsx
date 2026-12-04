@@ -49,7 +49,7 @@ export function InternshipCard({ internship: i, onOpen }: { internship: Internsh
         <div className="flex items-center gap-1.5">
           <IndianRupee className="size-3.5" aria-hidden="true" />
           <dt className="sr-only">Stipend</dt>
-          <dd>{i.stipend ? `${i.stipend.toLocaleString('en-IN')}/mo` : 'Unpaid'}</dd>
+          <dd>{i.stipend ? `${i.stipend.toLocaleString('en-IN')}${i.stipendMax ? `–${i.stipendMax.toLocaleString('en-IN')}` : ''}/mo` : 'Unpaid'}</dd>
         </div>
         <div className="flex items-center gap-1.5">
           <CalendarDays className="size-3.5" aria-hidden="true" />

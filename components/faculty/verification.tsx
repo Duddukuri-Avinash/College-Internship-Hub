@@ -276,7 +276,7 @@ export function VerificationCenter() {
                     {(review.location || review.mode) && <div><dt className="text-muted-foreground">Location and mode</dt><dd className="mt-0.5">{[review.location, review.mode].filter(Boolean).join(' · ')}</dd></div>}
                     {review.duration && <div><dt className="text-muted-foreground">Duration</dt><dd className="mt-0.5">{review.duration}</dd></div>}
                     {review.deadline && <div><dt className="text-muted-foreground">Application deadline</dt><dd className="mt-0.5">{formatDate(review.deadline)}</dd></div>}
-                    {review.stipend !== null && review.stipend !== undefined && <div><dt className="text-muted-foreground">Monthly stipend</dt><dd className="mt-0.5">{review.stipend ? `₹${review.stipend.toLocaleString('en-IN')}` : 'Unpaid / not stated'}</dd></div>}
+                    {review.stipend !== null && review.stipend !== undefined && <div><dt className="text-muted-foreground">Monthly stipend</dt><dd className="mt-0.5">{review.stipend ? `₹${review.stipend.toLocaleString('en-IN')}${review.stipendMax ? `–₹${review.stipendMax.toLocaleString('en-IN')}` : ''}` : 'Unpaid / not stated'}</dd></div>}
                   </dl>
                   {review.applicationLink && (
                     <a href={review.applicationLink} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center text-xs font-medium text-primary hover:underline">

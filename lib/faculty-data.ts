@@ -75,7 +75,9 @@ export type Opportunity = {
   role: string
   duration: string
   mode: Mode
+  location: string
   stipend: string
+  stipendMax: string
   deadline: string
   skills: string
   description: string

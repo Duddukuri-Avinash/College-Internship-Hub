@@ -103,8 +103,10 @@ export function NotificationsPage({ navigate }: { navigate: (view: View) => void
         window.open(notification.link, '_blank', 'noopener,noreferrer')
       } else if (notification.link === '/notifications') {
         navigate({ name: 'notifications' })
-      } else if (notification.link?.startsWith('/')) {
-        window.location.assign(notification.link)
+      } else if (notification.link) {
+        const internshipMatch = notification.link.match(/^\/internships\/([1-9]\d*)$/)
+        if (internshipMatch) navigate({ name: 'internship', id: internshipMatch[1] })
+        else if (notification.link.startsWith('/')) window.location.assign(notification.link)
       }
       await load(true)
     } catch (cause) {

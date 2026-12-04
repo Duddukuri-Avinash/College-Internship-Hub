@@ -62,6 +62,7 @@ const selfFoundInternshipSchema = z.object({
   mode: z.enum(['On-site', 'Remote', 'Hybrid']),
   duration: z.string().trim().min(1).max(100),
   stipend: z.string().trim().max(10).regex(/^\d*$/).optional().default(''),
+  stipendMax: z.string().trim().max(10).regex(/^\d*$/).optional().default(''),
   url: z.string().trim().min(1).max(500),
   deadline: z.string().date(),
   evidenceType: z.enum([
@@ -116,16 +117,19 @@ type PublishedInternshipRow = {
   id: number
   company: string
   role: string
+  source: string
   description: string | null
   eligibility: string | null
   mode: string
   location: string
   duration: string
   stipend: number | null
+  stipend_max: number | null
   deadline: string | null
   skills: string | string[] | null
   branches: string | string[] | null
   years: string | number[] | null
+  min_cgpa: number | null
   link: string | null
 }
 
@@ -190,7 +194,7 @@ function requireStudent(user: Awaited<ReturnType<typeof authenticate>>) {
 
 async function getPublishedInternships(request: NextRequest, requestedId?: string) {
   const user = await authenticate(request)
-  requireStudent(user)
+  const studentId = requireStudent(user)
   let internshipId: number | null = null
   if (requestedId !== undefined) {
     internshipId = Number(requestedId)
@@ -198,23 +202,43 @@ async function getPublishedInternships(request: NextRequest, requestedId?: strin
   }
 
   const pool = await getPool()
-  const result = await pool
-    .request()
+  const profileResult = await pool.request()
+    .input('studentId', sql.Int, studentId)
+    .query<{ branch: string; year: number; cgpa: number | null }>(`
+      SELECT branch, year, cgpa
+      FROM students
+      WHERE id = @studentId AND is_active = 1
+    `)
+  const profile = profileResult.recordset[0]
+  if (!profile) throw new ApiError('Active student profile not found.', 404)
+
+  const result = await pool.request()
     .input('internshipId', sql.Int, internshipId)
     .query<PublishedInternshipRow>(`
-      SELECT i.id, i.company, i.role, i.description, i.eligibility, i.mode, i.location, i.duration,
+      SELECT i.id, i.company, i.role, i.source, i.description, i.eligibility, i.mode, i.location, i.duration,
              i.stipend, CONVERT(varchar(10), i.deadline, 23) AS deadline, i.skills, i.branches,
-             i.years, i.link
+             i.stipend_max,
+             i.years, i.min_cgpa, i.link
       FROM internships i
-      WHERE i.source = 'Self-Found' AND i.is_active = 1 AND i.is_verified = 1
+      WHERE i.is_active = 1 AND i.is_verified = 1
+        AND (
+          i.source = 'Self-Found'
+          OR (
+            i.source = 'College Opportunity'
+            AND (i.publication_status = 'Active' OR i.publication_status IS NULL)
+          )
+        )
         AND i.deadline IS NOT NULL
         AND CONVERT(date, i.deadline) >= CONVERT(date, GETUTCDATE())
-        AND NULLIF(LTRIM(RTRIM(i.link)), '') IS NOT NULL
+        AND (i.source <> 'Self-Found' OR NULLIF(LTRIM(RTRIM(i.link)), '') IS NOT NULL)
         AND (@internshipId IS NULL OR i.id = @internshipId)
       ORDER BY i.created_at DESC
     `)
-  return result.recordset.map((internship) => {
+  const internships = result.recordset.map((internship) => {
     if (!internship.deadline) throw new Error(`Published internship ${internship.id} has no application deadline.`)
+    if (internship.source !== 'Self-Found' && internship.source !== 'College Opportunity') {
+      throw new Error(`Published internship ${internship.id} has an invalid source.`)
+    }
     return {
       id: String(internship.id),
       company: internship.company,
@@ -224,19 +248,25 @@ async function getPublishedInternships(request: NextRequest, requestedId?: strin
       skills: stringArrayValue(internship.skills, 'skills'),
       duration: internship.duration,
       mode: internshipMode(internship.mode),
-      location: internship.location,
+      location: internship.location === 'College campus' ? 'Location not specified' : internship.location,
       stipend: internship.stipend ?? 0,
+      stipendMax: internship.stipend_max,
       deadline: internship.deadline,
-      source: 'Self-Found' as const,
+      source: internship.source,
       branches: stringArrayValue(internship.branches, 'branches'),
       years: numberArrayValue(internship.years),
-      minCgpa: 0,
+      minCgpa: internship.min_cgpa ?? 0,
       match: 0,
       matchReasons: [],
       missingSkills: [],
       link: internship.link,
     }
   })
+  return internships.filter((internship) => internship.source === 'Self-Found'
+    || (internship.branches.includes(profile.branch)
+      && internship.years.includes(profile.year)
+      && profile.cgpa !== null
+      && profile.cgpa >= internship.minCgpa))
 }
 
 async function getAccount(request: NextRequest) {
@@ -423,6 +453,7 @@ async function submitSelfFoundInternship(request: NextRequest) {
     mode: formString(form, 'mode'),
     duration: formString(form, 'duration'),
     stipend: formString(form, 'stipend'),
+    stipendMax: formString(form, 'stipendMax'),
     url: formString(form, 'url'),
     deadline: formString(form, 'deadline'),
     evidenceType: formString(form, 'evidenceType'),
@@ -443,6 +474,16 @@ async function submitSelfFoundInternship(request: NextRequest) {
   const stipend = input.stipend ? Number(input.stipend) : null
   if (stipend !== null && (!Number.isSafeInteger(stipend) || stipend > 2_147_483_647)) {
     throw new ApiError('Enter a valid stipend amount.', 422)
+  }
+  const stipendMax = input.stipendMax ? Number(input.stipendMax) : null
+  if (stipendMax !== null && (!Number.isSafeInteger(stipendMax) || stipendMax > 2_147_483_647)) {
+    throw new ApiError('Enter a valid maximum stipend amount.', 422)
+  }
+  if (stipendMax !== null && stipend === null) {
+    throw new ApiError('Enter the minimum stipend before its maximum.', 422)
+  }
+  if (stipendMax !== null && stipend !== null && stipendMax < stipend) {
+    throw new ApiError('Maximum stipend must be at least the minimum stipend.', 422)
   }
 
   const pool = await getPool()
@@ -503,19 +544,20 @@ async function submitSelfFoundInternship(request: NextRequest) {
         .input('location', sql.VarChar(200), input.location)
         .input('duration', sql.VarChar(100), input.duration)
         .input('stipend', sql.Int, stipend)
+        .input('stipendMax', sql.Int, stipendMax)
         .input('deadline', sql.DateTime, new Date(`${input.deadline}T00:00:00.000Z`))
         .input('skills', sql.NVarChar(sql.MAX), JSON.stringify([...new Set(input.skills)]))
         .input('link', sql.VarChar(500), input.url || null)
         .query<{ id: number }>(`
           INSERT INTO internships (
             department_id, created_by_student_id, company, role, description, eligibility, source,
-            mode, location, duration, stipend, deadline, skills, branches, years, link,
+            mode, location, duration, stipend, stipend_max, deadline, skills, branches, years, link,
             is_active, is_verified, created_at
           )
           OUTPUT INSERTED.id
           VALUES (
             @departmentId, @studentId, @company, @role, @description, @eligibility, 'Self-Found',
-            @mode, @location, @duration, @stipend, @deadline, @skills, N'[]', N'[]', @link,
+            @mode, @location, @duration, @stipend, @stipendMax, @deadline, @skills, N'[]', N'[]', @link,
             0, 0, GETUTCDATE()
           )
         `)

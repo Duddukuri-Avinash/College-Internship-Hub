@@ -23,6 +23,7 @@ type VerificationDocument = {
   internship_location: string | null
   internship_duration: string | null
   internship_stipend: number | null
+  internship_stipend_max: number | null
   internship_deadline: Date | string | null
   internship_link: string | null
   created_at: Date
@@ -64,7 +65,8 @@ export async function GET(request: NextRequest) {
                i.source AS internship_source, i.description AS internship_description,
                i.eligibility AS internship_eligibility, i.mode AS internship_mode,
                i.location AS internship_location, i.duration AS internship_duration,
-               i.stipend AS internship_stipend, i.deadline AS internship_deadline,
+               i.stipend AS internship_stipend, i.stipend_max AS internship_stipend_max,
+               i.deadline AS internship_deadline,
                i.link AS internship_link, d.created_at, d.status
         FROM documents d
         INNER JOIN students s ON s.id = d.student_id
@@ -96,6 +98,7 @@ export async function GET(request: NextRequest) {
         location: document.internship_location,
         duration: document.internship_duration,
         stipend: document.internship_stipend,
+        stipendMax: document.internship_stipend_max,
         deadline: document.internship_deadline
           ? new Date(document.internship_deadline).toISOString().slice(0, 10)
           : null,

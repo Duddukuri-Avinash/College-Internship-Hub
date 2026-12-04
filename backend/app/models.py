@@ -176,6 +176,7 @@ class Internship(Base):
     location: Mapped[str] = mapped_column(String(200), default="Remote", nullable=False)
     duration: Mapped[str] = mapped_column(String(100), default="8 weeks", nullable=False)
     stipend: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    stipend_max: Mapped[int | None] = mapped_column(Integer, nullable=True)
     deadline: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     min_cgpa: Mapped[float | None] = mapped_column(Float, nullable=True)
     min_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -187,6 +188,7 @@ class Internship(Base):
     link: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    publication_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
     department: Mapped[Department | None] = relationship(back_populates="internships")

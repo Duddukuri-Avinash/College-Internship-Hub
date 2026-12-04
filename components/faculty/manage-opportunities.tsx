@@ -24,6 +24,7 @@ export function ManageOpportunities({ navigate }: { navigate: (v: View) => void 
   const [deadlineError, setDeadlineError] = useState('')
   const [closing, setClosing] = useState<Opportunity | null>(null)
   const [viewing, setViewing] = useState<Opportunity | null>(null)
+  const [saving, setSaving] = useState(false)
 
   const q = query.trim().toLowerCase()
   const list = opportunities.filter((o) => (tab === 'All' || o.status === tab) && (!q || `${o.company} ${o.role}`.toLowerCase().includes(q)))
@@ -40,13 +41,52 @@ export function ManageOpportunities({ navigate }: { navigate: (v: View) => void 
     setDeadlineError('')
   }
 
-  const confirmExtend = () => {
+  const persistOpportunity = async (opportunity: Opportunity) => {
+    const response = await fetch('/api/faculty/opportunities', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(opportunity),
+    })
+    const result = await response.json() as { error?: string; opportunity?: Opportunity }
+    if (!response.ok || !result.opportunity) {
+      throw new Error(result.error ?? 'Could not save this opportunity.')
+    }
+    updateOpportunity(result.opportunity.id, result.opportunity)
+    return result.opportunity
+  }
+
+  const confirmExtend = async () => {
     if (!extending) return
     if (!newDeadline) return setDeadlineError('Choose a new deadline.')
     if (newDeadline <= extending.deadline || daysUntil(newDeadline) < 1) return setDeadlineError('The new deadline must be later than the current one and in the future.')
-    updateOpportunity(extending.id, { deadline: newDeadline, status: extending.status === 'Closed' ? 'Active' : extending.status })
-    toast.success('Deadline extended', { description: `${extending.company} · now closes ${fmtDate(newDeadline)}` })
-    setExtending(null)
+    setSaving(true)
+    try {
+      const saved = await persistOpportunity({
+        ...extending,
+        deadline: newDeadline,
+        status: extending.status === 'Closed' ? 'Active' : extending.status,
+      })
+      toast.success('Deadline extended', { description: `${saved.company} · now closes ${fmtDate(newDeadline)}` })
+      setExtending(null)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not extend this deadline.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const confirmClose = async () => {
+    if (!closing) return
+    setSaving(true)
+    try {
+      const saved = await persistOpportunity({ ...closing, status: 'Closed' })
+      toast.success('Opportunity closed', { description: saved.company })
+      setClosing(null)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not close this opportunity.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const interested = viewing ? students.filter((s) => viewing.interested.includes(s.id)) : []
@@ -116,7 +156,10 @@ export function ManageOpportunities({ navigate }: { navigate: (v: View) => void 
                           <Button size="icon" variant="ghost" aria-label={`Extend deadline for ${o.company}`} title="Extend deadline" onClick={() => openExtend(o)}><CalendarClock /></Button>
                           <Button size="icon" variant="ghost" aria-label={`Duplicate ${o.company} opportunity`} title="Duplicate" onClick={() => {
                             const copy = duplicateOpportunity(o.id)
-                            if (copy) toast.success('Opportunity duplicated as draft', { action: { label: 'Edit', onClick: () => navigate({ name: 'post-opportunity', editId: copy.id }) } })
+                            if (copy) void copy.then((created) => {
+                              if (!created) throw new Error('Could not duplicate opportunity.')
+                              toast.success('Opportunity duplicated as draft', { action: { label: 'Edit', onClick: () => navigate({ name: 'post-opportunity', editId: created.id }) } })
+                            }).catch((error: unknown) => toast.error(error instanceof Error ? error.message : 'Could not duplicate opportunity.'))
                           }}><Copy /></Button>
                           <Button size="icon" variant="ghost" aria-label={`View interested students for ${o.company}`} title="View interested students" onClick={() => setViewing(o)}><Eye /></Button>
                           <Button size="icon" variant="ghost" aria-label={`Close ${o.company} opportunity`} title="Close" disabled={o.status === 'Closed'} onClick={() => setClosing(o)} className="text-destructive hover:text-destructive"><Lock /></Button>
@@ -138,15 +181,15 @@ export function ManageOpportunities({ navigate }: { navigate: (v: View) => void 
         description={extending ? `${extending.company} · ${extending.role} · currently ${fmtDate(extending.deadline)}` : undefined}
         footer={
           <>
-            <Button variant="outline" onClick={() => setExtending(null)}>Cancel</Button>
-            <Button onClick={confirmExtend}>Extend deadline</Button>
+            <Button variant="outline" disabled={saving} onClick={() => setExtending(null)}>Cancel</Button>
+            <Button disabled={saving} onClick={() => { void confirmExtend() }}>Extend deadline</Button>
           </>
         }
       >
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="new-deadline">New deadline</Label>
           <Input id="new-deadline" type="date" value={newDeadline} min={extending?.deadline} onChange={(e) => { setNewDeadline(e.target.value); setDeadlineError('') }} aria-invalid={!!deadlineError || undefined} />
-          {deadlineError ? <p className="text-xs text-destructive" role="alert">{deadlineError}</p> : <p className="text-xs text-muted-foreground">Interested students are notified of the new date.{extending?.status === 'Closed' && ' The listing will be reopened.'}</p>}
+          {deadlineError ? <p className="text-xs text-destructive" role="alert">{deadlineError}</p> : <p className="text-xs text-muted-foreground">Eligible students are notified according to their preferences.{extending?.status === 'Closed' && ' The listing will be reopened.'}</p>}
         </div>
       </Modal>
 
@@ -157,8 +200,8 @@ export function ManageOpportunities({ navigate }: { navigate: (v: View) => void 
         description={closing ? `${closing.company} · ${closing.role}` : undefined}
         footer={
           <>
-            <Button variant="outline" onClick={() => setClosing(null)}>Cancel</Button>
-            <Button variant="destructive" onClick={() => { if (closing) { updateOpportunity(closing.id, { status: 'Closed' }); toast.success('Opportunity closed', { description: closing.company }) } setClosing(null) }}>Close opportunity</Button>
+            <Button variant="outline" disabled={saving} onClick={() => setClosing(null)}>Cancel</Button>
+            <Button variant="destructive" disabled={saving} onClick={() => { void confirmClose() }}>Close opportunity</Button>
           </>
         }
       >
