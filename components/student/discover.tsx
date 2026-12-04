@@ -1,12 +1,13 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Search, SlidersHorizontal, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { PageHeader, selectClass } from '@/components/shared'
 import { InternshipCard } from '@/components/student/internship-card'
-import { branches, daysUntil, internships } from '@/lib/data'
+import { branches, daysUntil, internships, type Internship } from '@/lib/data'
 import type { View } from '@/components/app-shell'
 import { cn } from '@/lib/utils'
 import { branchName } from '@/lib/branches'
@@ -18,16 +19,41 @@ export function Discover({ navigate }: { navigate: (v: View) => void }) {
   const [f, setF] = useState(initial)
   const [showFilters, setShowFilters] = useState(false)
   const [sort, setSort] = useState('match')
+  const [publishedInternships, setPublishedInternships] = useState<Internship[]>([])
+  const [loading, setLoading] = useState(true)
 
-  const skills = useMemo(() => [...new Set(internships.flatMap((i) => i.skills))].sort(), [])
-  const locations = useMemo(() => [...new Set(internships.map((i) => i.location))].sort(), [])
+  useEffect(() => {
+    let active = true
+    void fetch('/api/student/internships', { cache: 'no-store' })
+      .then(async (response) => {
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to load internships.')
+        return result as { internships: Internship[] }
+      })
+      .then((result) => {
+        if (active) setPublishedInternships(result.internships)
+      })
+      .catch((error: unknown) => {
+        if (active) toast.error(error instanceof Error ? error.message : 'Unable to load internships.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const allInternships = useMemo(() => [...internships, ...publishedInternships], [publishedInternships])
+  const skills = useMemo(() => [...new Set(allInternships.flatMap((i) => i.skills))].sort(), [allInternships])
+  const locations = useMemo(() => [...new Set(allInternships.map((i) => i.location))].sort(), [allInternships])
 
   const results = useMemo(() => {
     const term = q.toLowerCase()
-    return internships
+    return allInternships
       .filter((i) => !term || [i.company, i.role, ...i.skills].some((s) => s.toLowerCase().includes(term)))
-      .filter((i) => !f.branch || i.branches.includes(f.branch))
-      .filter((i) => !f.year || i.years.includes(Number(f.year)))
+      .filter((i) => !f.branch || i.source === 'Self-Found' || i.branches.includes(f.branch))
+      .filter((i) => !f.year || i.source === 'Self-Found' || i.years.includes(Number(f.year)))
       .filter((i) => !f.skill || i.skills.includes(f.skill))
       .filter((i) => !f.location || i.location === f.location)
       .filter((i) => !f.mode || i.mode === f.mode)
@@ -36,7 +62,7 @@ export function Discover({ navigate }: { navigate: (v: View) => void }) {
       .filter((i) => !f.deadline || daysUntil(i.deadline) <= Number(f.deadline))
       .filter((i) => !f.source || i.source === f.source)
       .sort((a, b) => (sort === 'match' ? b.match - a.match : sort === 'deadline' ? daysUntil(a.deadline) - daysUntil(b.deadline) : b.stipend - a.stipend))
-  }, [q, f, sort])
+  }, [q, f, sort, allInternships])
 
   const activeCount = Object.values(f).filter(Boolean).length
   const set = (k: keyof typeof initial) => (e: React.ChangeEvent<HTMLSelectElement>) => setF((p) => ({ ...p, [k]: e.target.value }))
@@ -105,7 +131,7 @@ export function Discover({ navigate }: { navigate: (v: View) => void }) {
 
         <div className="flex flex-col gap-4">
           <p className="text-sm text-muted-foreground" aria-live="polite">
-            {results.length} internship{results.length === 1 ? '' : 's'} found
+            {loading ? 'Loading internships…' : `${results.length} internship${results.length === 1 ? '' : 's'} found`}
           </p>
           {results.map((i) => (
             <InternshipCard key={i.id} internship={i} onOpen={() => navigate({ name: 'internship', id: i.id })} />

@@ -104,6 +104,7 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
           branch: account.branch,
           year: account.year,
           section: account.section,
+          cgpa: account.cgpa,
           skills: [...new Set([...account.skills, ...detectedSkills])],
           languages: account.languages,
           tools: account.tools,
@@ -113,6 +114,9 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
           domain: account.domain,
           mode: account.mode,
           location: account.location,
+          dob: account.dob,
+          gender: account.gender,
+          address: account.address,
         })
         toast.success(`Resume uploaded and ${detectedSkills.length} skill${detectedSkills.length === 1 ? '' : 's'} added to your profile.`)
       } else {
@@ -185,7 +189,7 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
           <Fact label="Branch" value={account?.branch === 'Unassigned' ? 'Not set' : account?.branch ?? '—'} />
           <Fact label="Year" value={account?.year ?? '—'} />
           <Fact label="Section" value={account?.section === 'Unassigned' ? 'Not set' : account?.section ?? '—'} />
-          <Fact label="CGPA" value="Not provided" />
+          <Fact label="CGPA" value={account?.cgpa == null ? 'Not provided' : account.cgpa.toFixed(2)} />
           <Fact label="Internship activity" value={myInternships.length ? myInternships.length : 'None recorded'} />
           <Fact label="Account status" value={loading ? 'Loading…' : 'Active'} />
         </div>
@@ -205,7 +209,7 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
 
           <Panel title="Personal Details">
             <dl className="flex flex-col gap-4">
-              <InfoRow icon={<Mail />} label="College email" value={account?.email ?? (loading ? 'Loading…' : 'Unavailable')} />
+              <InfoRow icon={<Mail />} label="Personal email" value={account?.email ?? (loading ? 'Loading…' : 'Unavailable')} />
               <InfoRow icon={<Phone />} label="Phone" value={account?.phone || 'Not provided'} />
               <InfoRow icon={<GraduationCap />} label="Faculty mentor" value="Not assigned" />
             </dl>
@@ -252,7 +256,7 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
             <p className="text-pretty text-sm leading-relaxed text-muted-foreground">{student.about || 'No profile summary provided.'}</p>
           </Panel>
 
-          <Panel title="Academic Performance" action={<span className="text-sm text-muted-foreground">CGPA <strong className="text-foreground">Not provided</strong></span>}>
+          <Panel title="Academic Performance" action={<span className="text-sm text-muted-foreground">CGPA <strong className="text-foreground">{account?.cgpa == null ? 'Not provided' : account.cgpa.toFixed(2)}</strong></span>}>
             <div className="flex h-36 items-end gap-3" role="list" aria-label="Semester SGPA">
               {student.semesters.map((s) => (
                 <div key={s.sem} role="listitem" className="flex flex-1 flex-col items-center gap-1.5">

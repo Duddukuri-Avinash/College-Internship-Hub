@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -93,8 +93,6 @@ class Student(Base):
     year: Mapped[int] = mapped_column(Integer, nullable=False)
     section: Mapped[str | None] = mapped_column(String(10), nullable=True)
     cgpa: Mapped[float | None] = mapped_column(Float, nullable=True)
-    profile_completion: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    readiness_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
     branch: Mapped[str] = mapped_column(String(120), default="Unassigned", nullable=False)
     skills: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
@@ -168,9 +166,11 @@ class Internship(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), nullable=True)
     created_by_faculty_id: Mapped[int | None] = mapped_column(ForeignKey("faculty.id"), nullable=True)
+    created_by_student_id: Mapped[int | None] = mapped_column(ForeignKey("students.id"), nullable=True, index=True)
     company: Mapped[str] = mapped_column(String(200), nullable=False)
     role: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    eligibility: Mapped[str | None] = mapped_column(Text, nullable=True)
     source: Mapped[str] = mapped_column(String(30), default=InternshipSource.COLLEGE_OPPORTUNITY.value, nullable=False)
     mode: Mapped[str] = mapped_column(String(30), default=InternshipMode.HYBRID.value, nullable=False)
     location: Mapped[str] = mapped_column(String(200), default="Remote", nullable=False)
@@ -261,6 +261,18 @@ class SkillQuestionBank(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class RoadmapSnapshot(Base):
+    __tablename__ = "roadmap_snapshots"
+    __table_args__ = (UniqueConstraint("market", "month", name="uq_roadmap_snapshot_market_month"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    market: Mapped[str] = mapped_column(String(80), nullable=False)
+    month: Mapped[str] = mapped_column(String(7), nullable=False)
+    roadmaps: Mapped[list[dict[str, object]]] = mapped_column(JSON, nullable=False)
+    sources: Mapped[list[dict[str, str]]] = mapped_column(JSON, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class SkillQuizAttempt(Base):
     __tablename__ = "skill_quiz_attempts"
 
@@ -322,6 +334,7 @@ class Notification(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    student_roll_number: Mapped[str | None] = mapped_column(String(30), nullable=True)
     student_id: Mapped[int | None] = mapped_column(ForeignKey("students.id"), nullable=True)
     faculty_id: Mapped[int | None] = mapped_column(ForeignKey("faculty.id"), nullable=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -346,10 +359,63 @@ class Announcement(Base):
     audience_scope: Mapped[str] = mapped_column(String(50), default="department", nullable=False)
     target_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     target_section: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    created_by_admin_id: Mapped[int | None] = mapped_column(ForeignKey("admins.id"), nullable=True)
+    target_role: Mapped[str] = mapped_column(String(20), default="Everyone", nullable=False)
+    target_branches: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    target_years: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+    link: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    deadline: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
 
     department: Mapped[Department | None] = relationship(back_populates="announcements")
     created_by_faculty: Mapped["Faculty | None"] = relationship(back_populates="announcements")
+
+
+class AnnouncementDelivery(Base):
+    __tablename__ = "announcement_deliveries"
+    __table_args__ = (
+        UniqueConstraint("announcement_id", "user_id", name="uq_announcement_delivery_recipient"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    announcement_id: Mapped[int] = mapped_column(ForeignKey("announcements.id"), nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    notification_id: Mapped[int | None] = mapped_column(ForeignKey("notifications.id"), nullable=True, index=True)
+    email_status: Mapped[str] = mapped_column(String(20), default="skipped", nullable=False)
+    email_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class StudentRequest(Base):
+    __tablename__ = "student_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), nullable=False, index=True)
+    assigned_faculty_id: Mapped[int | None] = mapped_column(ForeignKey("faculty.id"), nullable=True, index=True)
+    request_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="New", nullable=False, index=True)
+    decision: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class StudentRequestMessage(Base):
+    __tablename__ = "student_request_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey("student_requests.id", ondelete="CASCADE"), nullable=False)
+    author_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("ix_student_request_messages_request_id", "request_id", "created_at"),
+    )
 
 
 class AuditLog(Base):
@@ -392,6 +458,7 @@ __all__ = [
     "InternshipMode",
     "InternshipSource",
     "Notification",
+    "RoadmapSnapshot",
     "Setting",
     "Student",
     "User",

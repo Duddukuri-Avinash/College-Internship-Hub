@@ -23,11 +23,12 @@ export type Internship = {
   branches: string[]
   years: number[]
   minCgpa: number
+  eligibility?: string
   match: number
   description: string
   matchReasons: string[]
   missingSkills: string[]
-  link: string
+  link: string | null
 }
 
 export const internships: Internship[] = []
@@ -72,8 +73,6 @@ export const experiences: {
   recommendation: string
   rating: number
 }[] = []
-export const notifications: { id: string; title: string; body: string; time: string; type: string }[] = []
-
 export const student = {
   name: '',
   initials: '',
@@ -115,6 +114,10 @@ export const faculty = {
 
 export const verificationQueue: {
   id: string
+  documentId?: string
+  documentType?: string
+  documentTitle?: string
+  mimeType?: string | null
   type: string
   student: string
   regNo: string
@@ -124,6 +127,14 @@ export const verificationQueue: {
   submitted: string
   status: VerifyStatus
   file: string
+  description?: string | null
+  eligibility?: string | null
+  mode?: string | null
+  location?: string | null
+  duration?: string | null
+  stipend?: number | null
+  deadline?: string | null
+  applicationLink?: string | null
 }[] = []
 export const branches: string[] = branchCodes
 export const branchStats: { branch: string; students: number; interning: number }[] = []

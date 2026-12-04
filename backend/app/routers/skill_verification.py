@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.models import GithubIdentity, SkillQuestionBank, SkillQuizAttempt, SkillQuizCooldown, User, Verification
+from app.models import GithubIdentity, RoadmapSnapshot, SkillQuestionBank, SkillQuizAttempt, SkillQuizCooldown, User, Verification
 from app.routers.auth import current_user
 from app.skill_catalog import KEYWORDS, SKILLS, TECHNICAL_SKILLS
 
@@ -50,6 +50,7 @@ def github_checks_pass(checks: list[dict[str, object]]) -> bool:
 
 class SkillInput(BaseModel):
     skill: str = Field(min_length=1, max_length=120)
+    level: str = Field(default="Beginner", min_length=7, max_length=12)
 
 
 class QuizSubmit(BaseModel):
@@ -62,10 +63,32 @@ class GithubVerify(BaseModel):
     repo_url: HttpUrl
 
 
-def _check_skill(skill: str) -> str:
+def _check_skill(skill: str, db: Session | None = None) -> str:
     value = skill.strip()
-    if value not in SKILLS:
+    roadmap_skills: set[str] = set()
+    if db is not None:
+        latest_snapshot = db.scalar(
+            select(RoadmapSnapshot)
+            .where(RoadmapSnapshot.market == settings.roadmap_market)
+            .order_by(RoadmapSnapshot.month.desc())
+            .limit(1)
+        )
+        if latest_snapshot:
+            roadmap_skills = {
+                str(step.get("skill", ""))
+                for roadmap in latest_snapshot.roadmaps
+                for step in roadmap.get("steps", [])
+                if isinstance(step, dict)
+            }
+    if value not in SKILLS and value not in roadmap_skills:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown skill.")
+    return value
+
+
+def _check_level(level: str) -> str:
+    value = level.strip().capitalize()
+    if value not in {"Beginner", "Intermediate", "Advanced"}:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Level must be Beginner, Intermediate, or Advanced.")
     return value
 
 
@@ -120,24 +143,48 @@ def _public_questions(questions: list[dict[str, object]]) -> tuple[list[dict[str
     return public_questions, answer_key
 
 
-def _generate_questions(skill: str) -> list[dict[str, object]]:
+def _generate_questions(skill: str, level: str) -> list[dict[str, object]]:
     if not settings.gemini_api_key:
         raise HTTPException(status_code=503, detail="Quiz generation is not configured.")
     prompt = (
-        f'Write 15 multiple-choice questions testing practical knowledge of "{skill}". '
+        f'Write 15 multiple-choice questions testing practical knowledge of "{skill}" at a {level} level. '
+        f'For Beginner use fundamentals and simple examples; for Intermediate use applied scenarios; for Advanced use trade-offs, debugging, design, and edge cases. '
         'Return JSON only: [{"q":"...","o":["...","...","...","..."],"a":0}]. '
         "Each question must have exactly four distinct options and one correct index."
     )
+    endpoint = "https://generativelanguage.googleapis.com/v1beta/interactions"
     request = urllib.request.Request(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent",
+        endpoint,
         data=json.dumps(
             {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "responseMimeType": "application/json",
-                    "maxOutputTokens": 4000,
-                    "temperature": 0.7,
-                },
+                "model": settings.gemini_model,
+                "input": prompt,
+                "system_instruction": "You create accurate, unambiguous assessment questions. Return only valid JSON.",
+                "response_format": [
+                    {
+                        "type": "text",
+                        "mime_type": "application/json",
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "questions": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "q": {"type": "string"},
+                                            "o": {"type": "array", "items": {"type": "string"}},
+                                            "a": {"type": "integer", "minimum": 0, "maximum": 3},
+                                        },
+                                        "required": ["q", "o", "a"],
+                                    },
+                                },
+                            },
+                            "required": ["questions"],
+                        },
+                    },
+                ],
+                "store": False,
             }
         ).encode(),
         headers={
@@ -147,14 +194,26 @@ def _generate_questions(skill: str) -> list[dict[str, object]]:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=60) as response:
             payload = json.loads(response.read())
-        parts = payload.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-        text = "".join(item.get("text", "") for item in parts)
-        questions = _valid_questions(json.loads(text[text.find("[") : text.rfind("]") + 1]))
+        text = "".join(
+            part.get("text", "")
+            for step in payload.get("steps", [])
+            if step.get("type") == "model_output"
+            for part in step.get("content", [])
+            if part.get("type") == "text"
+        )
+        parsed = json.loads(text)
+        questions = _valid_questions(parsed.get("questions", parsed) if isinstance(parsed, dict) else parsed)
     except HTTPError as error:
         provider_error = error.read().decode("utf-8", "replace")
         logger.error("QUIZ ERROR: Gemini API returned HTTP %s: %s", error.code, provider_error)
+        if error.code == 429:
+            raise HTTPException(status_code=503, detail="Gemini rate limit or quota exceeded. Check the Gemini API key and billing quota.") from error
+        if error.code == 404:
+            raise HTTPException(status_code=503, detail="The configured Gemini model is unavailable. Check GEMINI_MODEL.") from error
+        if error.code == 401 or error.code == 403:
+            raise HTTPException(status_code=503, detail="Gemini rejected the API key. Check GEMINI_API_KEY.") from error
         raise HTTPException(status_code=502, detail="Unable to prepare the quiz.") from error
     except (OSError, ValueError, KeyError, TypeError) as error:
         logger.error("QUIZ ERROR: %s", error)
@@ -164,10 +223,13 @@ def _generate_questions(skill: str) -> list[dict[str, object]]:
     return questions
 
 
-def _question_bank(db: Session, skill: str) -> list[dict[str, object]]:
-    bank = db.scalar(select(SkillQuestionBank).where(SkillQuestionBank.skill == skill))
+def _question_bank(db: Session, skill: str, level: str) -> list[dict[str, object]]:
+    # Encoding the level in the internal key keeps existing installations compatible
+    # without changing the public skill name or requiring a destructive migration.
+    bank_key = f"{skill}::{level}"
+    bank = db.scalar(select(SkillQuestionBank).where(SkillQuestionBank.skill == bank_key))
     if bank is None:
-        bank = SkillQuestionBank(skill=skill, questions=_generate_questions(skill))
+        bank = SkillQuestionBank(skill=bank_key, questions=_generate_questions(skill, level), source="gemini")
         db.add(bank)
         db.commit()
         db.refresh(bank)
@@ -202,12 +264,13 @@ def get_verifications(user: User = Depends(current_user), db: Session = Depends(
 def start_quiz(input: SkillInput, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
     _rate_limit(user.id, "quiz-start")
     _student_id(user)
-    skill = _check_skill(input.skill)
+    skill = _check_skill(input.skill, db)
+    level = _check_level(input.level)
     cooldown = db.scalar(select(SkillQuizCooldown).where(SkillQuizCooldown.user_id == user.id, SkillQuizCooldown.skill == skill))
     if cooldown and cooldown_active(cooldown.failed_at):
         remaining = COOLDOWN - (datetime.utcnow() - cooldown.failed_at)
         raise HTTPException(status_code=429, detail=f"Retake available in {max(1, int(remaining.total_seconds() // 3600) + 1)} hour(s).")
-    questions = _question_bank(db, skill)
+    questions = _question_bank(db, skill, level)
     public_questions, answer_key = _public_questions(questions)
     attempt = SkillQuizAttempt(
         id=str(uuid4()),
