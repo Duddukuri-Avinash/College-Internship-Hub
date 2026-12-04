@@ -14,7 +14,7 @@ export function InternshipCard({ internship: i, onOpen }: { internship: Internsh
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <SourceBadge source={i.source} />
+            {i.source !== 'College Opportunity' && <SourceBadge source={i.source} />}
             {days <= 7 && <span className="text-xs font-medium text-destructive">Closing soon</span>}
           </div>
           <h3 className="mt-1.5 font-semibold leading-snug">
@@ -62,7 +62,7 @@ export function InternshipCard({ internship: i, onOpen }: { internship: Internsh
         <p className="text-xs text-muted-foreground">
           {i.source === 'Self-Found'
             ? `Eligibility: ${i.eligibility || 'Open to all students'}`
-            : `Eligible: ${i.branches.join(', ')} · Year ${i.years.join(', ')} · CGPA ${i.minCgpa}+`}
+            : `Eligible: ${i.branches.join(', ')} · Year ${i.years.join(', ')}`}
         </p>
         <Bookmark className="size-4 text-muted-foreground" aria-hidden="true" />
       </div>

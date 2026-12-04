@@ -84,7 +84,7 @@ export function InternshipDetail({ id, navigate }: { id: string; navigate: (v: V
           {i.company.slice(0, 2).toUpperCase()}
         </span>
         <div className="flex-1">
-          <SourceBadge source={i.source} />
+          {i.source !== 'College Opportunity' && <SourceBadge source={i.source} />}
           <h1 className="mt-1.5 text-balance text-2xl font-semibold">{i.role}</h1>
           <p className="text-muted-foreground">{i.company}</p>
         </div>
@@ -109,7 +109,6 @@ export function InternshipDetail({ id, navigate }: { id: string; navigate: (v: V
                 {[
                   [`Branches: ${i.branches.join(', ')}`, Boolean(account && i.branches.includes(account.branch))],
                   [`Year of study: ${i.years.map((y) => `${y}${y === 2 ? 'nd' : y === 3 ? 'rd' : 'th'}`).join(', ')}`, Boolean(account && i.years.includes(account.year))],
-                  [`Minimum CGPA: ${i.minCgpa}`, account?.cgpa !== null && account?.cgpa !== undefined && account.cgpa >= i.minCgpa],
                 ].map(([label, ok]) => (
                   <li key={label as string} className="flex items-center gap-2">
                     {ok ? <CheckCircle2 className="size-4 text-success" aria-label="Eligible" /> : <CircleAlert className="size-4 text-destructive" aria-label="Not eligible" />}
@@ -155,7 +154,7 @@ export function InternshipDetail({ id, navigate }: { id: string; navigate: (v: V
             <Panel title="Why this matches you">
               <div className="mb-4 flex items-center gap-3">
                 <MatchRing value={i.match} />
-                <p className="text-sm text-muted-foreground">Based on your skills, branch, year, and CGPA.</p>
+                <p className="text-sm text-muted-foreground">Based on your skills, branch, and year.</p>
               </div>
               <ul className="flex flex-col gap-2 text-sm">
                 {i.matchReasons.map((r) => (

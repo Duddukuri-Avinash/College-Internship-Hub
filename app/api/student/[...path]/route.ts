@@ -185,6 +185,52 @@ function internshipMode(value: string): 'Remote' | 'On-site' | 'Hybrid' {
   throw new Error('Stored internship mode is invalid.')
 }
 
+function normalizeSkill(value: string) {
+  return value.trim().toLowerCase().replace(/[\s._/-]+/g, '').replace(/c\+\+/g, 'cpp')
+}
+
+function calculateInternshipMatch(
+  profile: {
+    branch: string
+    year: number
+    skills: string[]
+    languages: string[]
+    tools: string[]
+  },
+  internship: {
+    skills: string[]
+    branches: string[]
+    years: number[]
+  },
+) {
+  const studentSkills = new Set([
+    ...profile.skills,
+    ...profile.languages,
+    ...profile.tools,
+  ].map(normalizeSkill))
+  const requiredSkills = [...new Set(internship.skills.map(normalizeSkill).filter(Boolean))]
+  const matchedSkills = requiredSkills.filter((skill) => studentSkills.has(skill))
+  const missingSkills = internship.skills.filter((skill) => !studentSkills.has(normalizeSkill(skill)))
+  const skillScore = requiredSkills.length ? (matchedSkills.length / requiredSkills.length) * 70 : 70
+
+  const eligibilitySignals = [
+    internship.branches.includes(profile.branch),
+    internship.years.includes(profile.year),
+  ]
+  const eligibilityScore = eligibilitySignals.filter(Boolean).length / eligibilitySignals.length * 30
+  const match = Math.round(skillScore + eligibilityScore)
+
+  const matchReasons: string[] = []
+  if (matchedSkills.length) {
+    const matchingNames = internship.skills.filter((skill) => studentSkills.has(normalizeSkill(skill)))
+    matchReasons.push(`Skills matched: ${matchingNames.join(', ')}`)
+  }
+  if (internship.branches.includes(profile.branch)) matchReasons.push(`Branch matches: ${profile.branch}`)
+  if (internship.years.includes(profile.year)) matchReasons.push(`Year matches: ${profile.year}`)
+
+  return { match, matchReasons, missingSkills }
+}
+
 function requireStudent(user: Awaited<ReturnType<typeof authenticate>>) {
   if (user.role !== 'student' || user.student_id === null) {
     throw new ApiError('Student access required.', 403)
@@ -204,13 +250,20 @@ async function getPublishedInternships(request: NextRequest, requestedId?: strin
   const pool = await getPool()
   const profileResult = await pool.request()
     .input('studentId', sql.Int, studentId)
-    .query<{ branch: string; year: number; cgpa: number | null }>(`
-      SELECT branch, year, cgpa
+    .query<{ branch: string; year: number; skills: string | string[] | null; programming_languages: string | string[] | null; tools: string | string[] | null }>(`
+      SELECT branch, year, skills, programming_languages, tools
       FROM students
       WHERE id = @studentId AND is_active = 1
     `)
-  const profile = profileResult.recordset[0]
-  if (!profile) throw new ApiError('Active student profile not found.', 404)
+  const profileRow = profileResult.recordset[0]
+  if (!profileRow) throw new ApiError('Active student profile not found.', 404)
+  const profile = {
+    branch: profileRow.branch,
+    year: profileRow.year,
+    skills: arrayValue(profileRow.skills),
+    languages: arrayValue(profileRow.programming_languages),
+    tools: arrayValue(profileRow.tools),
+  }
 
   const result = await pool.request()
     .input('internshipId', sql.Int, internshipId)
@@ -239,13 +292,17 @@ async function getPublishedInternships(request: NextRequest, requestedId?: strin
     if (internship.source !== 'Self-Found' && internship.source !== 'College Opportunity') {
       throw new Error(`Published internship ${internship.id} has an invalid source.`)
     }
+    const skills = stringArrayValue(internship.skills, 'skills')
+    const branches = stringArrayValue(internship.branches, 'branches')
+    const years = numberArrayValue(internship.years)
+    const match = calculateInternshipMatch(profile, { skills, branches, years })
     return {
       id: String(internship.id),
       company: internship.company,
       role: internship.role,
       description: internship.description ?? '',
       eligibility: internship.eligibility ?? '',
-      skills: stringArrayValue(internship.skills, 'skills'),
+      skills,
       duration: internship.duration,
       mode: internshipMode(internship.mode),
       location: internship.location === 'College campus' ? 'Location not specified' : internship.location,
@@ -253,20 +310,18 @@ async function getPublishedInternships(request: NextRequest, requestedId?: strin
       stipendMax: internship.stipend_max,
       deadline: internship.deadline,
       source: internship.source,
-      branches: stringArrayValue(internship.branches, 'branches'),
-      years: numberArrayValue(internship.years),
-      minCgpa: internship.min_cgpa ?? 0,
-      match: 0,
-      matchReasons: [],
-      missingSkills: [],
+      branches,
+      years,
+      minCgpa: 0,
+      match: match.match,
+      matchReasons: match.matchReasons,
+      missingSkills: match.missingSkills,
       link: internship.link,
     }
   })
   return internships.filter((internship) => internship.source === 'Self-Found'
     || (internship.branches.includes(profile.branch)
-      && internship.years.includes(profile.year)
-      && profile.cgpa !== null
-      && profile.cgpa >= internship.minCgpa))
+      && internship.years.includes(profile.year)))
 }
 
 async function getAccount(request: NextRequest) {

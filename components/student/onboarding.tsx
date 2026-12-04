@@ -127,7 +127,7 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
         gender: f.gender,
         address: f.address,
       })
-      toast.success('Profile details saved to Supabase.')
+      toast.success('Profile details saved to SQL Server.')
       navigate(f.resume ? { name: 'resume-analysis' } : { name: 'student-dashboard' })
     } catch (error) {
       console.error('Unable to save student academic details:', error)

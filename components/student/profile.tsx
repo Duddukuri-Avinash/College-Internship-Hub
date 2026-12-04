@@ -153,7 +153,7 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
   return (
     <>
       <div className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
-        Your account details and resume upload are connected to Supabase. Portfolio details are not yet connected.
+        Your account details and resume upload are stored in SQL Server. Portfolio details are not yet connected.
       </div>
       <section className="overflow-hidden rounded-2xl border bg-card shadow-xs">
         <div className="h-24 bg-primary sm:h-28" />

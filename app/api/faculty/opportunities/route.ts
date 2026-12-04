@@ -26,7 +26,6 @@ const opportunityFields = {
   ).default(''),
   branches: z.array(z.string().trim().min(1).max(20)).max(branchCodes.length).default([]),
   years: z.array(z.number().int().min(1).max(4)).max(4).default([]),
-  minCgpa: z.number().min(0).max(10).default(7),
   status: z.enum(['Draft', 'Active', 'Closed']),
 }
 
@@ -75,7 +74,6 @@ const updateOpportunitySchema = opportunityBaseSchema
 const eligibilityQuerySchema = z.object({
   branches: z.array(z.string()).max(branchCodes.length),
   years: z.array(z.coerce.number().int().min(1).max(4)).max(4),
-  minCgpa: z.coerce.number().min(0).max(10).default(7),
 }).superRefine((input, context) => {
   if (input.branches.some((branch) => !branchCodeSet.has(branch))) {
     context.addIssue({ code: 'custom', path: ['branches'], message: 'Select valid branches.' })
@@ -132,11 +130,11 @@ function yearParameters(request: ReturnType<Awaited<ReturnType<typeof getPool>>[
 
 async function findEligibleStudents(
   pool: Awaited<ReturnType<typeof getPool>>,
-  input: Pick<OpportunityInput, 'branches' | 'years' | 'minCgpa'>,
+  input: Pick<OpportunityInput, 'branches' | 'years'>,
 ): Promise<number[]> {
   if (!input.branches.length || !input.years.length) return []
 
-  const request = pool.request().input('minCgpa', sql.Float, input.minCgpa)
+  const request = pool.request()
   const branchParametersList = branchParameters(request, input.branches)
   const yearParametersList = yearParameters(request, input.years)
   const result = await request.query<EligibleStudent>(`
@@ -146,7 +144,6 @@ async function findEligibleStudents(
     WHERE s.is_active = 1 AND u.is_active = 1 AND u.role = 'student'
       AND s.branch IN (${branchParametersList.join(', ')})
       AND s.year IN (${yearParametersList.join(', ')})
-      AND s.cgpa >= @minCgpa
   `)
   return result.recordset.map((student) => student.id)
 }
@@ -163,7 +160,7 @@ function sameValues<T extends string | number>(left: T[], right: T[]) {
 }
 
 function eligibilityText(input: OpportunityInput) {
-  return `Branches: ${input.branches.join(', ')}; Years: ${input.years.join(', ')}; Minimum CGPA: ${input.minCgpa}`
+  return `Branches: ${input.branches.join(', ')}; Years: ${input.years.join(', ')}`
 }
 
 function toClientOpportunity(
@@ -188,7 +185,7 @@ function toClientOpportunity(
     link: input.link,
     branches: input.branches,
     years: input.years,
-    minCgpa: input.minCgpa,
+    minCgpa: 0,
     status: input.status,
     eligible,
     interested,
@@ -224,7 +221,7 @@ async function saveOpportunity(
     .input('stipend', sql.Int, stipend)
     .input('stipendMax', sql.Int, stipendMax)
     .input('deadline', sql.DateTime, deadline)
-    .input('minCgpa', sql.Float, input.minCgpa)
+    .input('minCgpa', sql.Float, 0)
     .input('skills', sql.NVarChar(sql.MAX), skills)
     .input('branches', sql.NVarChar(sql.MAX), branches)
     .input('years', sql.NVarChar(sql.MAX), years)
@@ -327,7 +324,6 @@ function storedOpportunityInput(row: OpportunityRow): OpportunityInput {
     link: row.link ?? '',
     branches,
     years,
-    minCgpa: row.min_cgpa ?? 0,
     status,
   }
 }
@@ -346,7 +342,6 @@ export async function GET(request: NextRequest) {
       const criteria = eligibilityQuerySchema.safeParse({
         branches: query.getAll('branch'),
         years: query.getAll('year'),
-        minCgpa: query.get('minCgpa') ?? undefined,
       })
       if (!criteria.success) {
         return NextResponse.json({ error: 'Check the eligibility criteria.' }, { status: 422 })
@@ -457,7 +452,7 @@ export async function PATCH(request: NextRequest) {
       || previous.deadline !== input.deadline
       || previous.company !== input.company
       || previous.role !== input.role
-      || previous.min_cgpa !== input.minCgpa
+      || (previous.min_cgpa !== null && previous.min_cgpa > 0)
       || !sameValues(
         parseArray(previous.branches, (item): item is string => typeof item === 'string'),
         input.branches,

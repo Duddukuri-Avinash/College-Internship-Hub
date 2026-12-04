@@ -36,7 +36,6 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
   )
   const [selected, setSelected] = useState<string[]>(existing?.branches ?? ['CSE', 'IT'])
   const [years, setYears] = useState<number[]>(existing?.years ?? [3])
-  const [cgpa, setCgpa] = useState(existing?.minCgpa ?? 7)
   const [errors, setErrors] = useState<Errors>({})
   const [confirm, setConfirm] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -51,7 +50,7 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
   useEffect(() => {
     let active = true
     const controller = new AbortController()
-    const query = new URLSearchParams({ eligible: '1', minCgpa: String(cgpa) })
+    const query = new URLSearchParams({ eligible: '1' })
     selected.forEach((branch) => query.append('branch', branch))
     years.forEach((year) => query.append('year', String(year)))
     setEligibilityLoading(true)
@@ -76,7 +75,7 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
       active = false
       controller.abort()
     }
-  }, [selected, years, cgpa])
+  }, [selected, years])
 
   useEffect(() => {
     if (skipInitialPreview.current) {
@@ -243,7 +242,7 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
       role: form.role.trim(),
       branches: selected,
       years: [...years].sort(),
-      minCgpa: cgpa,
+      minCgpa: 0,
       status,
       eligible,
       interested: existing?.interested ?? [],
@@ -360,10 +359,6 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
               </div>
             </fieldset>
             <div className="mt-2"><FieldError msg={errors.eligibility} /></div>
-            <div className="mt-4 flex flex-col gap-1.5">
-              <Label htmlFor="cg">Minimum CGPA: {cgpa.toFixed(1)}</Label>
-              <input id="cg" type="range" min={5} max={9.5} step={0.5} value={cgpa} onChange={(e) => setCgpa(Number(e.target.value))} className="accent-primary" />
-            </div>
           </Panel>
         </div>
 
@@ -377,7 +372,7 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
               </div>
             </div>
             <p className="mt-4 text-sm text-muted-foreground">
-              {selected.length ? selected.join(', ') : 'No branches'} · Year {[...years].sort().join(', ') || '—'} · CGPA {cgpa}+
+              {selected.length ? selected.join(', ') : 'No branches'} · Year {[...years].sort().join(', ') || '—'}
             </p>
             <Button type="submit" className="mt-5 w-full" disabled={saving || previewLoading}>
               <Bell /> {isLive ? 'Save changes' : 'Publish & notify students'}
