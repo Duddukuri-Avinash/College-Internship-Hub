@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
-import { ArrowRight, Check, Circle, FileText, Sparkles, Upload } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { ArrowRight, Check, Circle, Download, FileText, Plus, Sparkles, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -34,16 +34,24 @@ type Form = {
   gender: string
   address: string
   resume: string
+  about: string
+  semesters: { sem: string; sgpa: string }[]
+  education: { level: string; institution: string; period: string; score: string }[]
+  projects: { title: string; summary: string; tech: string[]; url: string }[]
+  achievements: string[]
 }
 
-const empty: Form = { branch: '', year: '', section: '', cgpa: '', skills: [], languages: [], tools: [], certifications: [], linkedin: '', github: '', domain: '', mode: '', location: '', dob: '', gender: '', address: '', resume: '' }
+const empty: Form = { branch: '', year: '', section: '', cgpa: '', skills: [], languages: [], tools: [], certifications: [], linkedin: '', github: '', domain: '', mode: '', location: '', dob: '', gender: '', address: '', resume: '', about: '', semesters: [], education: [], projects: [], achievements: [] }
 
 export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View) => void; firstLogin: boolean; name?: string }) {
-  const { account, resume: savedResume, loading, updateStudentDetails, uploadResume } = useStudentAccount()
+  const { account, resume: savedResume, loading, updateStudentDetails, uploadResume, uploadAcademicMemo } = useStudentAccount()
   const [f, setF] = useState<Form>(empty)
   const [saving, setSaving] = useState(false)
+  const [uploadingSemester, setUploadingSemester] = useState<number | null>(null)
+  const initialized = useRef(false)
   useEffect(() => {
-    if (!account) return
+    if (!account || initialized.current) return
+    initialized.current = true
     setF((current) => ({
       ...current,
       branch: account.branch === 'Unassigned' ? '' : account.branch,
@@ -63,6 +71,11 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
       gender: account.gender,
       address: account.address,
       resume: savedResume?.fileName ?? current.resume,
+      about: account.about ?? '',
+      semesters: (account.portfolioSemesters ?? []).map((item) => ({ sem: String(item.sem), sgpa: String(item.sgpa) })),
+      education: (account.portfolioEducation ?? []).map((item) => ({ ...item })),
+      projects: (account.portfolioProjects ?? []).map((item) => ({ ...item, url: item.url ?? '', tech: [...item.tech] })),
+      achievements: account.portfolioAchievements ?? [],
     }))
   }, [account, savedResume])
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((p) => ({ ...p, [k]: v }))
@@ -82,6 +95,30 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
   )
   const doneCount = checklist.filter((c) => c.done).length
   const pct = Math.round((doneCount / checklist.length) * 100)
+
+  async function onMarksMemo(e: ChangeEvent<HTMLInputElement>, semester: number) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      toast.error('Marks memos must be a PDF, JPG, PNG, or WebP image.')
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('File is too large. Maximum size is 5 MB.')
+      return
+    }
+    setUploadingSemester(semester)
+    try {
+      await uploadAcademicMemo(file, semester)
+      toast.success(`Semester ${semester} marks memo uploaded.`)
+    } catch (error) {
+      console.error('Unable to upload marks memo:', error)
+      toast.error(error instanceof Error ? error.message : 'Unable to upload marks memo.')
+    } finally {
+      setUploadingSemester(null)
+    }
+  }
 
   async function onResume(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -109,6 +146,50 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
     e.preventDefault()
     setSaving(true)
     try {
+      const semesterRows = f.semesters.filter((item) => item.sem.trim() || item.sgpa.trim())
+      const portfolioSemesters = semesterRows.map((item) => {
+        const sem = Number(item.sem)
+        const sgpa = Number(item.sgpa)
+        if (!item.sem.trim() || !item.sgpa.trim() || !Number.isInteger(sem) || sem < 1 || sem > 8 || !Number.isFinite(sgpa) || sgpa < 0 || sgpa > 10) {
+          throw new Error('Enter a semester from 1 to 8 and an SGPA from 0 to 10.')
+        }
+        return { sem, sgpa }
+      })
+      if (new Set(portfolioSemesters.map((item) => item.sem)).size !== portfolioSemesters.length) {
+        throw new Error('Each semester can only be added once.')
+      }
+
+      const educationRows = f.education.filter((item) => item.level || item.institution || item.period || item.score)
+      if (educationRows.some((item) => !item.level.trim() || !item.institution.trim() || !item.period.trim() || !item.score.trim())) {
+        throw new Error('Complete the qualification, institution, period, and score for each education record.')
+      }
+      const portfolioEducation = educationRows.map((item) => ({
+        level: item.level.trim(),
+        institution: item.institution.trim(),
+        period: item.period.trim(),
+        score: item.score.trim(),
+      }))
+
+      const projectRows = f.projects.filter((item) => item.title.trim() || item.summary.trim() || item.tech.length || item.url.trim())
+      if (projectRows.some((item) => !item.title.trim() || !item.summary.trim())) {
+        throw new Error('Enter a title and summary for each project.')
+      }
+      if (projectRows.some((item) => {
+        if (!item.url.trim()) return false
+        try {
+          return !['http:', 'https:'].includes(new URL(item.url.trim()).protocol)
+        } catch {
+          return true
+        }
+      })) {
+        throw new Error('Project links must be valid URLs starting with http:// or https://.')
+      }
+      const portfolioProjects = projectRows.map((item) => ({
+        title: item.title.trim(),
+        summary: item.summary.trim(),
+        tech: item.tech,
+        url: item.url.trim(),
+      }))
       await updateStudentDetails({
         branch: f.branch,
         year: Number(f.year),
@@ -126,6 +207,11 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
         dob: f.dob,
         gender: f.gender,
         address: f.address,
+        about: f.about,
+        portfolioSemesters,
+        portfolioEducation,
+        portfolioProjects,
+        portfolioAchievements: f.achievements,
       })
       toast.success('Profile details saved to SQL Server.')
       navigate(f.resume ? { name: 'resume-analysis' } : { name: 'student-dashboard' })
@@ -183,6 +269,138 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
                   rows={3}
                   className="w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
                 />
+              </Field>
+            </div>
+          </Panel>
+
+          <Panel title="About">
+            <Field label="Profile summary" htmlFor="ob-about">
+              <textarea
+                id="ob-about"
+                value={f.about}
+                maxLength={5000}
+                onChange={(e) => set('about', e.target.value)}
+                placeholder="Write a short summary of your background and goals."
+                rows={4}
+                className="w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              />
+            </Field>
+          </Panel>
+
+          <Panel title="Academic records & projects">
+            <div className="grid gap-4">
+              <section className="flex flex-col gap-3">
+                <div>
+                  <h3 className="text-sm font-medium">Semester results and marks memos</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">Add your semester and SGPA, then upload its marks memo as a PDF or image.</p>
+                </div>
+                {f.semesters.map((item, index) => {
+                  const semesterNumber = Number(item.sem)
+                  const memo = account?.academicMemos.find((record) => record.semester === semesterNumber)
+                  return (
+                    <div key={`semester-${index}`} className="grid gap-3 rounded-lg border p-3 sm:grid-cols-[120px_140px_1fr_auto] sm:items-end">
+                      <Field label="Semester" htmlFor={`ob-semester-${index}`}>
+                        <select
+                          id={`ob-semester-${index}`}
+                          className={selectClass}
+                          value={item.sem}
+                          onChange={(e) => set('semesters', f.semesters.map((row, i) => i === index ? { ...row, sem: e.target.value } : row))}
+                        >
+                          <option value="">Select</option>
+                          {Array.from({ length: 8 }, (_, i) => String(i + 1)).map((sem) => <option key={sem} value={sem}>Semester {sem}</option>)}
+                        </select>
+                      </Field>
+                      <Field label="SGPA" htmlFor={`ob-sgpa-${index}`}>
+                        <Input id={`ob-sgpa-${index}`} type="number" min="0" max="10" step="0.01" value={item.sgpa} placeholder="e.g. 8.5" onChange={(e) => set('semesters', f.semesters.map((row, i) => i === index ? { ...row, sgpa: e.target.value } : row))} />
+                      </Field>
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        {memo && (
+                          <a className="truncate text-xs text-primary hover:underline" href={`/api/student/documents/${encodeURIComponent(memo.id)}/download`} title={memo.fileName}>
+                            Download uploaded memo: {memo.fileName}
+                          </a>
+                        )}
+                        <label className="inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-input px-3 text-sm hover:bg-accent">
+                          <Upload className="size-4" aria-hidden="true" />
+                          {uploadingSemester === semesterNumber ? 'Uploading…' : memo ? 'Replace marks memo' : 'Upload marks memo'}
+                          <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" className="sr-only" disabled={!Number.isInteger(semesterNumber) || semesterNumber < 1 || semesterNumber > 8 || uploadingSemester !== null} onChange={(event) => { void onMarksMemo(event, semesterNumber) }} />
+                        </label>
+                        <p className="text-xs text-muted-foreground">PDF/JPG/PNG/WebP · up to 5 MB</p>
+                      </div>
+                      <Button type="button" variant="ghost" size="sm" disabled={uploadingSemester === semesterNumber} onClick={() => set('semesters', f.semesters.filter((_, i) => i !== index))}>
+                        <Trash2 /> Remove
+                      </Button>
+                    </div>
+                  )
+                })}
+                <Button type="button" variant="outline" className="self-start" onClick={() => set('semesters', [...f.semesters, { sem: '', sgpa: '' }])}>
+                  <Plus /> Add semester
+                </Button>
+              </section>
+
+              <section className="flex flex-col gap-3 border-t pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-medium">Education</h3>
+                    <p className="mt-1 text-xs text-muted-foreground">Add school, intermediate, or college qualifications.</p>
+                  </div>
+                  <Button type="button" variant="outline" size="sm" disabled={f.education.length >= 20} onClick={() => set('education', [...f.education, { level: '', institution: '', period: '', score: '' }])}>
+                    <Plus /> Add education
+                  </Button>
+                </div>
+                {f.education.map((item, index) => (
+                  <div key={`education-${index}`} className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2">
+                    <Field label="Qualification" htmlFor={`ob-education-level-${index}`}>
+                      <Input id={`ob-education-level-${index}`} value={item.level} placeholder="e.g. B.Tech" onChange={(e) => set('education', f.education.map((row, i) => i === index ? { ...row, level: e.target.value } : row))} />
+                    </Field>
+                    <Field label="Institution" htmlFor={`ob-education-institution-${index}`}>
+                      <Input id={`ob-education-institution-${index}`} value={item.institution} placeholder="School or college name" onChange={(e) => set('education', f.education.map((row, i) => i === index ? { ...row, institution: e.target.value } : row))} />
+                    </Field>
+                    <Field label="Period" htmlFor={`ob-education-period-${index}`}>
+                      <Input id={`ob-education-period-${index}`} value={item.period} placeholder="e.g. 2023–2027" onChange={(e) => set('education', f.education.map((row, i) => i === index ? { ...row, period: e.target.value } : row))} />
+                    </Field>
+                    <div className="flex items-end gap-2">
+                      <Field label="Score" htmlFor={`ob-education-score-${index}`} className="flex-1">
+                        <Input id={`ob-education-score-${index}`} value={item.score} placeholder="e.g. 8.5 CGPA" onChange={(e) => set('education', f.education.map((row, i) => i === index ? { ...row, score: e.target.value } : row))} />
+                      </Field>
+                      <Button type="button" variant="ghost" size="icon" aria-label="Remove education record" onClick={() => set('education', f.education.filter((_, i) => i !== index))}><Trash2 /></Button>
+                    </div>
+                  </div>
+                ))}
+              </section>
+
+              <section className="flex flex-col gap-3 border-t pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-medium">Projects</h3>
+                    <p className="mt-1 text-xs text-muted-foreground">Add a project card with its title, a short summary, and technology tags.</p>
+                  </div>
+                  <Button type="button" variant="outline" size="sm" disabled={f.projects.length >= 50} onClick={() => set('projects', [...f.projects, { title: '', summary: '', tech: [], url: '' }])}>
+                    <Plus /> Add project
+                  </Button>
+                </div>
+                {f.projects.map((item, index) => (
+                  <div key={`project-${index}`} className="flex flex-col gap-3 rounded-lg border p-3">
+                    <div className="flex items-start gap-2">
+                      <Field label="Project title" htmlFor={`ob-project-title-${index}`} className="flex-1">
+                        <Input id={`ob-project-title-${index}`} value={item.title} placeholder="e.g. Student attendance app" onChange={(e) => set('projects', f.projects.map((row, i) => i === index ? { ...row, title: e.target.value } : row))} />
+                      </Field>
+                      <Button type="button" variant="ghost" size="icon" aria-label={`Remove project ${item.title || index + 1}`} onClick={() => set('projects', f.projects.filter((_, i) => i !== index))}><Trash2 /></Button>
+                    </div>
+                    <Field label="Project summary" htmlFor={`ob-project-summary-${index}`}>
+                      <textarea id={`ob-project-summary-${index}`} value={item.summary} maxLength={1000} rows={3} placeholder="What does it do, and what was your contribution?" onChange={(e) => set('projects', f.projects.map((row, i) => i === index ? { ...row, summary: e.target.value } : row))} className="w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
+                    </Field>
+                    <Field label="Project link (GitHub or demo)" htmlFor={`ob-project-url-${index}`} hint="Optional. Use a public repository or working demo URL.">
+                      <Input id={`ob-project-url-${index}`} value={item.url} maxLength={500} placeholder="https://github.com/your-name/project" onChange={(e) => set('projects', f.projects.map((row, i) => i === index ? { ...row, url: e.target.value } : row))} />
+                    </Field>
+                    <Field label="Technologies used" htmlFor={`ob-project-tech-${index}`} hint="Type a technology and press Enter to add it.">
+                      <TagInput id={`ob-project-tech-${index}`} value={item.tech} onChange={(tech) => set('projects', f.projects.map((row, i) => i === index ? { ...row, tech } : row))} placeholder="e.g. React, Python, SQL" />
+                    </Field>
+                  </div>
+                ))}
+              </section>
+
+              <Field label="Achievements" htmlFor="ob-achievements">
+                <TagInput id="ob-achievements" value={f.achievements} onChange={(v) => set('achievements', v)} placeholder="Add an achievement" />
               </Field>
             </div>
           </Panel>

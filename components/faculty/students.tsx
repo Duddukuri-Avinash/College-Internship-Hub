@@ -53,12 +53,14 @@ export function FacultyStudents({ navigate, quick }: { navigate: (v: View) => vo
     setVerification('all')
   }
 
-  const sendReminder = () => {
+  const sendReminder = async () => {
     if (!confirmIds) return
-    remind(confirmIds)
-    toast.success(`Reminder sent to ${confirmIds.length} student${confirmIds.length === 1 ? '' : 's'}`, { description: 'Delivered by in-app notification and personal email.' })
-    setSelected((sel) => sel.filter((id) => !confirmIds.includes(id)))
-    setConfirmIds(null)
+    const sent = await remind(confirmIds)
+    if (sent) {
+      toast.success(`Reminder sent to ${confirmIds.length} student${confirmIds.length === 1 ? '' : 's'}`, { description: 'Delivered by in-app notification and personal email.' })
+      setSelected((sel) => sel.filter((id) => !confirmIds.includes(id)))
+      setConfirmIds(null)
+    }
   }
 
   return (
@@ -82,6 +84,8 @@ export function FacultyStudents({ navigate, quick }: { navigate: (v: View) => vo
           </div>
           <select aria-label="Filter by year" value={year} onChange={(e) => setYear(e.target.value)} className={selectClass}>
             <option value="all">All years</option>
+            <option value="1">Year 1</option>
+            <option value="2">Year 2</option>
             <option value="3">Year 3</option>
             <option value="4">Year 4</option>
           </select>
@@ -224,7 +228,10 @@ export function FacultyStudentDetail({ id, navigate }: { id: string; navigate: (
           <>
             {back}
             {withoutInternship(s) && (
-              <Button disabled={!!reminders[s.id]} onClick={() => { remind([s.id]); toast.success('Reminder sent', { description: s.name }) }}>
+              <Button disabled={!!reminders[s.id]} onClick={async () => {
+                const sent = await remind([s.id])
+                if (sent) toast.success('Reminder sent', { description: s.name })
+              }}>
                 <BellRing /> {reminders[s.id] ? 'Reminder sent' : 'Send reminder'}
               </Button>
             )}

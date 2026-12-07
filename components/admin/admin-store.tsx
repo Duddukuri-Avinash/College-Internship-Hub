@@ -61,6 +61,7 @@ type Store = {
   setStudents: Set<AdminStudent[]>
   faculty: AdminFaculty[]
   setFaculty: Set<AdminFaculty[]>
+  unassignedVerificationCount: number
   approvals: FacultyApproval[]
   setApprovals: Set<FacultyApproval[]>
   branches: Branch[]
@@ -73,6 +74,7 @@ type Store = {
   setEligibility: Set<{ minCgpa: number; years: number[] }>
   roles: RoleDef[]
   setRoles: Set<RoleDef[]>
+  saveRoles: (roles: RoleDef[]) => Promise<void>
   listings: Listing[]
   setListings: Set<Listing[]>
   companies: Company[]
@@ -108,6 +110,7 @@ function nowStamp() {
 export function AdminStoreProvider({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) {
   const [students, setStudents] = useState(studentsSeed)
   const [faculty, setFaculty] = useState(facultySeed)
+  const [unassignedVerificationCount, setUnassignedVerificationCount] = useState(0)
   const [approvals, setApprovals] = useState(approvalsSeed)
   const [branches, setBranches] = useState(branchesSeed)
   const [sections, setSections] = useState(sectionsSeed)
@@ -150,13 +153,19 @@ export function AdminStoreProvider({ children, enabled = true }: { children: Rea
           students: AdminStudent[]
           faculty: AdminFaculty[]
           approvals: FacultyApproval[]
+          listings: Listing[]
+          audit: AuditEntry[]
+          unassignedVerificationCount: number
         }
       })
       .then((result) => {
         if (!active) return
         setStudents(result.students)
         setFaculty(result.faculty)
+        setUnassignedVerificationCount(result.unassignedVerificationCount)
         setApprovals(result.approvals)
+        setListings(result.listings)
+        setAudit(result.audit)
       })
       .catch((error: unknown) => {
         if (active) toast.error(error instanceof Error ? error.message : 'Could not load admin data.')
@@ -166,14 +175,45 @@ export function AdminStoreProvider({ children, enabled = true }: { children: Rea
     }
   }, [enabled])
 
+  useEffect(() => {
+    if (!enabled) return
+    let active = true
+    void fetch('/api/admin/roles', { cache: 'no-store' })
+      .then(async (response) => {
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error ?? 'Could not load role permissions.')
+        return result as { roles: RoleDef[] }
+      })
+      .then((result) => {
+        if (active) setRoles(result.roles)
+      })
+      .catch((error: unknown) => {
+        if (active) toast.error(error instanceof Error ? error.message : 'Could not load role permissions.')
+      })
+    return () => {
+      active = false
+    }
+  }, [enabled])
+
+  const saveRoles: Store['saveRoles'] = async (nextRoles) => {
+    const response = await fetch('/api/admin/roles', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ roles: nextRoles.filter((role) => !role.locked) }),
+    })
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(result.error ?? 'Could not save role permissions.')
+    setRoles(nextRoles)
+  }
+
   const log: Store['log'] = (action, category, target, before, after) =>
     setAudit((a) => [{ id: `l${Date.now()}${Math.random().toString(36).slice(2, 5)}`, actor: 'Admin session', action, category, target, time: nowStamp(), before, after }, ...a])
 
   return (
     <Ctx.Provider
       value={{
-        students, setStudents, faculty, setFaculty, approvals, setApprovals, branches, setBranches, sections, setSections, years, setYears,
-        eligibility, setEligibility, roles, setRoles, listings, setListings, companies, setCompanies, moderation, setModeration,
+        students, setStudents, faculty, setFaculty, unassignedVerificationCount, approvals, setApprovals, branches, setBranches, sections, setSections, years, setYears,
+        eligibility, setEligibility, roles, setRoles, saveRoles, listings, setListings, companies, setCompanies, moderation, setModeration,
         announcements, setAnnouncements, audit, log, roadmaps, setRoadmaps, templates, setTemplates, tickets, setTickets,
         scheduled, setScheduled, settings, setSettings,
       }}

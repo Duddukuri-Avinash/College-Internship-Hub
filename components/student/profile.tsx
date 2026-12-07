@@ -20,7 +20,7 @@ import {
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Bar, Chip, Panel, VerifyBadge } from '@/components/shared'
-import { COLLEGE, formatDate, myInternships, student } from '@/lib/data'
+import { COLLEGE, formatDate } from '@/lib/data'
 import type { View } from '@/components/app-shell'
 import { getInternshipReadiness, getProfileCompletion, useStudentAccount } from '@/components/student/student-account-provider'
 import { extractResumeSkills } from '@/lib/resume-skills'
@@ -54,6 +54,15 @@ function Fact({ label, value }: { label: string; value: string | number }) {
   )
 }
 
+function httpUrl(value: string) {
+  try {
+    const url = new URL(value)
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : ''
+  } catch {
+    return ''
+  }
+}
+
 export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
   const { account, loading, resume: savedResume, uploadResume, updateStudentDetails, downloadResume } = useStudentAccount()
   const profileCompletion = getProfileCompletion(account, savedResume)
@@ -61,8 +70,8 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
   const maxSgpa = 10
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [resume, setResume] = useState<{ name: string; updated: string; size?: string; url?: string }>({
-    name: student.resume,
-    updated: student.resumeUpdated,
+    name: '',
+    updated: '',
   })
 
   useEffect(() => {
@@ -152,9 +161,6 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
 
   return (
     <>
-      <div className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
-        Your account details and resume upload are stored in SQL Server. Portfolio details are not yet connected.
-      </div>
       <section className="overflow-hidden rounded-2xl border bg-card shadow-xs">
         <div className="h-24 bg-primary sm:h-28" />
         <div className="flex flex-col gap-4 px-5 pb-5 sm:flex-row sm:items-end sm:justify-between sm:px-6">
@@ -190,7 +196,7 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
           <Fact label="Year" value={account?.year ?? '—'} />
           <Fact label="Section" value={account?.section === 'Unassigned' ? 'Not set' : account?.section ?? '—'} />
           <Fact label="CGPA" value={account?.cgpa == null ? 'Not provided' : account.cgpa.toFixed(2)} />
-          <Fact label="Internship activity" value={myInternships.length ? myInternships.length : 'None recorded'} />
+          <Fact label="Internship activity" value={(account?.internships ?? []).length ? (account?.internships ?? []).length : 'None recorded'} />
           <Fact label="Account status" value={loading ? 'Loading…' : 'Active'} />
         </div>
       </section>
@@ -211,7 +217,7 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
             <dl className="flex flex-col gap-4">
               <InfoRow icon={<Mail />} label="Personal email" value={account?.email ?? (loading ? 'Loading…' : 'Unavailable')} />
               <InfoRow icon={<Phone />} label="Phone" value={account?.phone || 'Not provided'} />
-              <InfoRow icon={<GraduationCap />} label="Faculty mentor" value="Not assigned" />
+              <InfoRow icon={<GraduationCap />} label="Faculty mentor" value={account?.mentor ?? 'Not assigned'} />
             </dl>
           </Panel>
 
@@ -253,22 +259,37 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
 
         <div className="flex flex-col gap-6 lg:col-span-2">
           <Panel title="About">
-            <p className="text-pretty text-sm leading-relaxed text-muted-foreground">{student.about || 'No profile summary provided.'}</p>
+            <p className="text-pretty text-sm leading-relaxed text-muted-foreground">{account?.about || 'No profile summary provided.'}</p>
           </Panel>
 
           <Panel title="Academic Performance" action={<span className="text-sm text-muted-foreground">CGPA <strong className="text-foreground">{account?.cgpa == null ? 'Not provided' : account.cgpa.toFixed(2)}</strong></span>}>
             <div className="flex h-36 items-end gap-3" role="list" aria-label="Semester SGPA">
-              {student.semesters.map((s) => (
+              {(account?.portfolioSemesters ?? []).map((s) => (
                 <div key={s.sem} role="listitem" className="flex flex-1 flex-col items-center gap-1.5">
                   <span className="text-xs font-semibold tabular-nums">{s.sgpa}</span>
                   <div className="w-full max-w-14 rounded-t-md bg-primary/85" style={{ height: `${((s.sgpa - 6) / (maxSgpa - 6)) * 100}px` }} />
                   <span className="text-xs text-muted-foreground">Sem {s.sem}</span>
                 </div>
               ))}
-              {student.semesters.length === 0 && <p className="w-full self-center text-center text-sm text-muted-foreground">No semester records available.</p>}
+              {(account?.portfolioSemesters ?? []).length === 0 && <p className="w-full self-center text-center text-sm text-muted-foreground">No semester records available.</p>}
             </div>
+            {(account?.academicMemos ?? []).length > 0 && (
+              <div className="mt-4 border-t pt-4">
+                <h3 className="mb-2 text-sm font-medium">Uploaded marks memos</h3>
+                <ul className="flex flex-col gap-2">
+                  {account?.academicMemos.map((memo) => (
+                    <li key={memo.id} className="flex items-center justify-between gap-3 text-sm">
+                      <span className="truncate">Semester {memo.semester} · {memo.fileName}</span>
+                      <a className="shrink-0 text-primary hover:underline" href={`/api/student/documents/${encodeURIComponent(memo.id)}/download`}>
+                        Download
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="mt-5 flex flex-col divide-y">
-              {student.education.map((e) => (
+              {(account?.portfolioEducation ?? []).map((e) => (
                 <div key={e.level} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="text-sm font-medium">{e.level}</p>
@@ -301,7 +322,7 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
             }
           >
             <ul className="flex flex-col gap-3">
-              {myInternships.map((m) => (
+              {(account?.internships ?? []).map((m) => (
                 <li key={m.id} className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-3">
                     <span className="flex size-9 items-center justify-center rounded-lg bg-accent text-primary">
@@ -312,11 +333,11 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
                         {m.role} · {m.company}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {m.period} · Mentor {m.mentor}
+                        {m.period} · Mentor {account?.mentor ?? 'Not assigned'}
                       </p>
                     </div>
                   </div>
-                  <VerifyBadge status={m.certificateStatus ?? m.offerStatus} />
+                  <VerifyBadge status={(m.certificateStatus ?? m.offerStatus) as 'Pending' | 'Verified' | 'Rejected' | 'Additional Proof Required'} />
                 </li>
               ))}
             </ul>
@@ -324,47 +345,52 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
 
           <Panel title="Projects">
             <ul className="grid gap-3 sm:grid-cols-2">
-              {student.projects.map((p) => (
-                <li key={p.title} className="flex flex-col gap-2 rounded-lg border p-4">
-                  <p className="flex items-center gap-2 text-sm font-medium">
-                    <FolderGit2 className="size-4 text-primary" aria-hidden="true" />
-                    {p.title}
-                  </p>
-                  <p className="text-xs leading-relaxed text-muted-foreground">{p.summary}</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {p.tech.map((t) => (
-                      <Chip key={t}>{t}</Chip>
-                    ))}
-                  </div>
-                </li>
-              ))}
+              {(account?.portfolioProjects ?? []).map((p) => {
+                const url = httpUrl(p.url ?? '')
+                return (
+                  <li key={p.title} className="flex flex-col gap-2 rounded-lg border p-4">
+                    <p className="flex items-center gap-2 text-sm font-medium">
+                      <FolderGit2 className="size-4 text-primary" aria-hidden="true" />
+                      {p.title}
+                    </p>
+                    <p className="text-xs leading-relaxed text-muted-foreground">{p.summary}</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {p.tech.map((t) => (
+                        <Chip key={t}>{t}</Chip>
+                      ))}
+                    </div>
+                    {url && (
+                      <a className="inline-flex items-center gap-1 text-sm text-primary hover:underline" href={url} target="_blank" rel="noopener noreferrer">
+                        <Link2 className="size-4" aria-hidden="true" /> View project
+                      </a>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           </Panel>
 
           <div className="grid gap-6 sm:grid-cols-2">
             <Panel title="Certifications">
               <ul className="flex flex-col gap-3">
-                {student.certifications.map((c) => (
-                  <li key={c.name} className="flex gap-3">
+                {(account?.certifications ?? []).map((certification) => (
+                  <li key={certification} className="flex gap-3">
                     <Award className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-                    <div>
-                      <p className="text-sm font-medium">{c.name}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {c.issuer} · {c.year}
-                      </p>
-                    </div>
+                    <p className="text-sm font-medium">{certification}</p>
                   </li>
                 ))}
+                {(account?.certifications ?? []).length === 0 && <li className="text-sm text-muted-foreground">No certifications added yet.</li>}
               </ul>
             </Panel>
             <Panel title="Achievements">
               <ul className="flex flex-col gap-3">
-                {student.achievements.map((a) => (
+                {(account?.portfolioAchievements ?? []).map((a) => (
                   <li key={a} className="flex gap-3 text-sm">
                     <Trophy className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
                     {a}
                   </li>
                 ))}
+                {(account?.portfolioAchievements ?? []).length === 0 && <li className="text-sm text-muted-foreground">No achievements added yet.</li>}
               </ul>
             </Panel>
           </div>

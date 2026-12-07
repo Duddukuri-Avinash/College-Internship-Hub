@@ -6,6 +6,7 @@ import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse, readJson } from '@/lib/server/http'
 import { notify } from '@/lib/server/notifications'
+import { requirePermission } from '@/lib/server/permissions'
 
 const announcementSchema = z.object({
   title: z.string().trim().min(5).max(120),
@@ -24,6 +25,7 @@ export async function POST(request: NextRequest) {
     if (user.role !== 'faculty' || user.faculty_id === null || !user.faculty_verified) {
       throw new ApiError('Verified faculty access required.', 403)
     }
+    await requirePermission(user.role, 'announce')
     if (user.department_id === null || !user.department_code) {
       throw new ApiError('Your faculty profile needs a department before announcements can be sent.', 422)
     }

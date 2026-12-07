@@ -101,33 +101,42 @@ export function FacultyManagement() {
 }
 
 function Workload({ onReassign }: { onReassign: (f: AdminFaculty) => void }) {
-  const { faculty } = useAdmin()
+  const { faculty, unassignedVerificationCount } = useAdmin()
   const max = Math.max(1, ...faculty.map(total))
   const sorted = [...faculty].sort((a, b) => total(b) - total(a))
   return (
-    <Panel title="Pending items per faculty">
-      <ul className="flex flex-col gap-4">
-        {sorted.map((f) => (
-          <li key={f.id} className="grid gap-2 sm:grid-cols-[220px_1fr_auto] sm:items-center">
-            <div>
-              <p className="flex items-center gap-2 text-sm font-medium">{f.name}{f.status === 'Inactive' && <Pill>Inactive</Pill>}</p>
-              <p className="text-xs text-muted-foreground">{f.pending.verifications} verifications · {f.pending.requests} requests · {f.pending.reviews} reviews</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <Bar value={(total(f) / max) * 100} tone={f.status === 'Inactive' && total(f) ? 'warning' : total(f) >= 10 ? 'warning' : 'primary'} />
-              <span className="w-8 text-right text-sm tabular-nums">{total(f)}</span>
-            </div>
-            <div className="sm:w-36 sm:text-right">
-              {total(f) > 0 && (f.status === 'Inactive' ? (
-                <Button size="sm" onClick={() => onReassign(f)}><Shuffle /> Reassign pending</Button>
-              ) : (
-                <Button size="sm" variant="ghost" onClick={() => onReassign(f)}>Reassign</Button>
-              ))}
-            </div>
-          </li>
-        ))}
-      </ul>
-    </Panel>
+    <div className="flex flex-col gap-4">
+      <Panel title="Pending document reviews">
+        <p className="text-sm font-medium">{unassignedVerificationCount} documents are awaiting review.</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          These submissions are not assigned to a specific faculty member, so they are shown separately from individual workloads.
+        </p>
+      </Panel>
+      <Panel title="Assigned pending items per faculty">
+        <ul className="flex flex-col gap-4">
+          {sorted.map((f) => (
+            <li key={f.id} className="grid gap-2 sm:grid-cols-[220px_1fr_auto] sm:items-center">
+              <div>
+                <p className="flex items-center gap-2 text-sm font-medium">{f.name}{f.status === 'Inactive' && <Pill>Inactive</Pill>}</p>
+                <p className="text-xs text-muted-foreground">{f.pending.verifications} verifications · {f.pending.requests} requests · {f.pending.reviews} reviews</p>
+              </div>
+              <div className="flex items-center gap-3">
+                <Bar value={(total(f) / max) * 100} tone={f.status === 'Inactive' && total(f) ? 'warning' : total(f) >= 10 ? 'warning' : 'primary'} />
+                <span className="w-8 text-right text-sm tabular-nums">{total(f)}</span>
+              </div>
+              <div className="sm:w-36 sm:text-right">
+                {total(f) > 0 && (f.status === 'Inactive' ? (
+                  <Button size="sm" onClick={() => onReassign(f)}><Shuffle /> Reassign pending</Button>
+                ) : (
+                  <Button size="sm" variant="ghost" onClick={() => onReassign(f)}>Reassign</Button>
+                ))}
+              </div>
+            </li>
+          ))}
+          {sorted.length === 0 && <li className="text-sm text-muted-foreground">No faculty records available.</li>}
+        </ul>
+      </Panel>
+    </div>
   )
 }
 

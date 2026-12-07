@@ -61,14 +61,11 @@ function Overview({ go }: { go: (s: string) => void }) {
   const link = (s: string, label: string) => ({ className: linkClass, onClick: () => go(s), 'aria-label': label })
   return (
     <>
-      <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
-        Dashboard totals and activity are not connected to Supabase yet. No sample analytics are shown.
-      </p>
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <button type="button" {...link('students', 'Open Manage Students')}><StatCard label="Total Students" value="—" hint="No live data" icon={<GraduationCap className="size-4" />} /></button>
-        <button type="button" {...link('faculty', 'Open Manage Faculty')}><StatCard label="Faculty Coordinators" value="—" hint="No live data" icon={<Users className="size-4" />} /></button>
-        <button type="button" {...link('internships', 'Open Manage Internships')}><StatCard label="Internship Listings" value="—" hint="No live data" icon={<Briefcase className="size-4" />} /></button>
-        <button type="button" {...link('audit', 'Open Audit Logs')}><StatCard label="Audit Records" value="—" hint="No live data" icon={<Users className="size-4" />} /></button>
+        <button type="button" {...link('students', 'Open Manage Students')}><StatCard label="Total Students" value={students.length} hint="In the platform" icon={<GraduationCap className="size-4" />} /></button>
+        <button type="button" {...link('faculty', 'Open Manage Faculty')}><StatCard label="Faculty Coordinators" value={faculty.length} hint="In the platform" icon={<Users className="size-4" />} /></button>
+        <button type="button" {...link('internships', 'Open Manage Internships')}><StatCard label="Internship Listings" value={listings.length} hint={`${listings.filter((listing) => listing.status === 'Open').length} currently open`} icon={<Briefcase className="size-4" />} /></button>
+        <button type="button" {...link('audit', 'Open Audit Logs')}><StatCard label="Audit Records" value={audit.length} hint="Recorded platform activity" icon={<Users className="size-4" />} /></button>
       </div>
       <div className="grid gap-6 lg:grid-cols-3">
         <Panel title="Students" action={<Button variant="ghost" size="sm" onClick={() => go('students')}>Manage <ArrowRight /></Button>}>

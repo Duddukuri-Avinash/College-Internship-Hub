@@ -21,7 +21,7 @@ import {
 type Store = {
   students: DeptStudent[]
   reminders: Record<string, string>
-  remind: (ids: string[]) => void
+  remind: (ids: string[]) => Promise<boolean>
   opportunities: Opportunity[]
   saveOpportunity: (o: Opportunity) => void
   updateOpportunity: (id: string, patch: Partial<Opportunity>) => void
@@ -96,7 +96,23 @@ export function FacultyStoreProvider({ children, enabled = true }: { children: R
     () => ({
       students,
       reminders,
-      remind: (ids) => setReminders((r) => ({ ...r, ...Object.fromEntries(ids.map((id) => [id, TODAY])) })),
+      remind: async (ids) => {
+        if (!ids.length) return false
+        try {
+          const response = await fetch('/api/faculty/students/reminders', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ studentIds: ids }),
+          })
+          const result = await response.json().catch(() => ({}))
+          if (!response.ok) throw new Error(result.error ?? 'Could not send internship reminders.')
+          setReminders((r) => ({ ...r, ...Object.fromEntries(ids.map((id) => [id, TODAY])) }))
+          return true
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : 'Could not send internship reminders.')
+          return false
+        }
+      },
       opportunities,
       saveOpportunity: (o) =>
         setOpportunities((list) => (list.some((x) => x.id === o.id) ? list.map((x) => (x.id === o.id ? o : x)) : [o, ...list])),

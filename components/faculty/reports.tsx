@@ -1,15 +1,22 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BadgeCheck, Clock, Download, FileDown, IndianRupee, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Bar, PageHeader, Panel, StatCard, selectClass } from '@/components/shared'
 import { td, th } from '@/components/faculty/bits'
-import { companyReport, domainReport, sectionReport, sections, stipendReport } from '@/lib/faculty-data'
 
 const ranges = ['This semester', 'Last 30 days', 'Academic year'] as const
 type Range = (typeof ranges)[number]
+
+type ReportData = {
+  sectionReport: { section: string; students: number; participated: number; verified: number; pending: number }[]
+  domainReport: { label: string; value: number }[]
+  companyReport: { label: string; value: number }[]
+  stipendReport: { label: string; value: number }[]
+  sections: string[]
+}
 
 function BarList({ items }: { items: { label: string; value: number }[] }) {
   const max = Math.max(1, ...items.map((i) => i.value))
@@ -31,8 +38,40 @@ function BarList({ items }: { items: { label: string; value: number }[] }) {
 export function FacultyReports() {
   const [range, setRange] = useState<Range>('This semester')
   const [section, setSection] = useState('all')
+  const [report, setReport] = useState<ReportData>({
+    sectionReport: [],
+    domainReport: [],
+    companyReport: [],
+    stipendReport: [],
+    sections: [],
+  })
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
-  const rows = sectionReport
+  useEffect(() => {
+    let active = true
+    const params = new URLSearchParams({ range })
+    void fetch(`/api/faculty/reports?${params}`, { cache: 'no-store' })
+      .then(async (response) => {
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error ?? 'Could not load faculty reports.')
+        return result as ReportData
+      })
+      .then((result) => {
+        if (active) setReport(result)
+      })
+      .catch((cause: unknown) => {
+        if (active) setError(cause instanceof Error ? cause.message : 'Could not load faculty reports.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [range])
+
+  const rows = report.sectionReport
     .filter((r) => section === 'all' || r.section === section)
     .map((r) => ({ ...r }))
   const scale = (list: { label: string; value: number }[]) => list.filter((i) => i.value > 0)
@@ -41,13 +80,29 @@ export function FacultyReports() {
   const participated = rows.reduce((n, r) => n + r.participated, 0)
   const verified = rows.reduce((n, r) => n + r.verified, 0)
   const pending = rows.reduce((n, r) => n + r.pending, 0)
-  const stipends = scale(stipendReport)
+  const stipends = scale(report.stipendReport)
   const topStipend = [...stipends].sort((a, b) => b.value - a.value)[0]
   const verifiedPct = verified + pending ? Math.round((verified / (verified + pending)) * 100) : 0
   const scopeLabel = section === 'all' ? 'all-sections' : `section-${section}`
 
-  const exportReport = (kind: 'CSV' | 'PDF') =>
-    toast.success(`${kind} export ready`, { description: `internship-report-${scopeLabel}.${kind.toLowerCase()} has been downloaded.` })
+  const exportReport = (kind: 'CSV' | 'PDF') => {
+    if (kind === 'CSV') {
+      const csvRows = [
+        ['Section', 'Students', 'Participated', 'Verified', 'Pending'],
+        ...rows.map((row) => [row.section, row.students, row.participated, row.verified, row.pending]),
+      ]
+      const csv = csvRows.map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\n')
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `internship-report-${scopeLabel}.csv`
+      link.click()
+      URL.revokeObjectURL(url)
+      toast.success('CSV export ready', { description: link.download })
+      return
+    }
+    window.print()
+  }
 
   return (
     <>
@@ -61,9 +116,8 @@ export function FacultyReports() {
           </>
         }
       />
-      <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
-        Reports are not connected to Supabase yet. No sample totals or distributions are shown.
-      </p>
+      {error && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+      {loading && <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">Loading live department reports…</p>}
 
       <div className="flex flex-col gap-2 sm:flex-row">
         <select aria-label="Date range" value={range} onChange={(e) => setRange(e.target.value as Range)} className={`${selectClass} sm:w-64`}>
@@ -71,7 +125,7 @@ export function FacultyReports() {
         </select>
         <select aria-label="Section" value={section} onChange={(e) => setSection(e.target.value)} className={`${selectClass} sm:w-44`}>
           <option value="all">All sections</option>
-          {sections.map((s) => <option key={s} value={s}>Section {s}</option>)}
+          {report.sections.map((s) => <option key={s} value={s}>Section {s}</option>)}
         </select>
       </div>
 
@@ -124,7 +178,7 @@ export function FacultyReports() {
         </Panel>
 
         <Panel title="Verified vs pending">
-          {sectionReport.length === 0 ? (
+          {report.sectionReport.length === 0 ? (
             <p className="text-sm text-muted-foreground">No report records are available.</p>
           ) : (
             <>
@@ -144,8 +198,8 @@ export function FacultyReports() {
       </div>
 
       <div className="grid gap-6 md:grid-cols-2">
-        <Panel title="By domain">{domainReport.length ? <BarList items={scale(domainReport)} /> : <p className="text-sm text-muted-foreground">No report records are available.</p>}</Panel>
-        <Panel title="By company">{companyReport.length ? <BarList items={scale(companyReport)} /> : <p className="text-sm text-muted-foreground">No report records are available.</p>}</Panel>
+        <Panel title="By domain">{report.domainReport.length ? <BarList items={scale(report.domainReport)} /> : <p className="text-sm text-muted-foreground">No report records are available.</p>}</Panel>
+        <Panel title="By company">{report.companyReport.length ? <BarList items={scale(report.companyReport)} /> : <p className="text-sm text-muted-foreground">No report records are available.</p>}</Panel>
       </div>
     </>
   )

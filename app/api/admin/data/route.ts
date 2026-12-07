@@ -59,6 +59,43 @@ type DocumentRow = {
   created_at: Date
 }
 
+type ListingRow = {
+  id: number
+  role: string
+  company: string
+  source: string
+  branches: string | string[] | null
+  deadline: Date | null
+  is_active: boolean
+  applicant_count: number
+}
+
+type AuditRow = {
+  id: number
+  actor_name: string | null
+  actor_role: string
+  action: string
+  target_type: string | null
+  target_id: string | null
+  details: string | null
+  created_at: Date
+}
+
+type FacultyVerificationStatsRow = {
+  faculty_id: number
+  verified_this_month: number
+  average_turnaround_days: number | null
+}
+
+type FacultyRequestWorkloadRow = {
+  faculty_id: number
+  pending_requests: number
+}
+
+type CountRow = {
+  count: number
+}
+
 function parseStringArray(value: string | string[] | null): string[] {
   if (Array.isArray(value)) return value
   if (!value) return []
@@ -83,7 +120,7 @@ export async function GET(request: NextRequest) {
     if (user.role !== 'admin') throw new ApiError('Administrator access required.', 403)
 
     const pool = await getPool()
-    const [facultyResult, studentsResult, applicationsResult, documentsResult] = await Promise.all([
+    const [facultyResult, studentsResult, applicationsResult, documentsResult, listingsResult, auditResult, facultyVerificationStatsResult, facultyRequestWorkloadResult, unassignedVerificationCountResult] = await Promise.all([
       pool.request().query<FacultyRow>(`
         SELECT f.id, u.first_name, u.last_name, f.employee_id, d.code AS department_code,
                f.designation, u.email, f.is_active, u.is_active AS user_active,
@@ -113,6 +150,48 @@ export async function GET(request: NextRequest) {
         WHERE student_id IS NOT NULL
         ORDER BY created_at DESC
       `),
+      pool.request().query<ListingRow>(`
+        SELECT i.id, i.role, i.company, i.source, i.branches, i.deadline, i.is_active,
+               (SELECT COUNT(*) FROM internship_applications a WHERE a.internship_id = i.id) AS applicant_count
+        FROM internships i
+        ORDER BY i.created_at DESC
+      `),
+      pool.request().query<AuditRow>(`
+        SELECT TOP (100) al.id,
+               NULLIF(LTRIM(RTRIM(CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, '')))), '') AS actor_name,
+               al.actor_role, al.action, al.target_type, al.target_id, al.details, al.created_at
+        FROM audit_logs al
+        LEFT JOIN users u ON u.id = al.actor_user_id
+        ORDER BY al.created_at DESC, al.id DESC
+      `),
+      pool.request().query<FacultyVerificationStatsRow>(`
+        SELECT v.reviewer_id AS faculty_id,
+               SUM(CASE
+                 WHEN LOWER(v.decision) = 'verified'
+                   AND v.created_at >= DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1)
+                 THEN 1 ELSE 0
+               END) AS verified_this_month,
+               AVG(CASE
+                 WHEN d.created_at IS NOT NULL AND v.created_at >= d.created_at
+                 THEN CAST(DATEDIFF(SECOND, d.created_at, v.created_at) AS FLOAT) / 86400.0
+                 ELSE NULL
+               END) AS average_turnaround_days
+        FROM verifications v
+        INNER JOIN documents d ON d.id = v.document_id
+        WHERE v.reviewer_id IS NOT NULL
+        GROUP BY v.reviewer_id
+      `),
+      pool.request().query<FacultyRequestWorkloadRow>(`
+        SELECT assigned_faculty_id AS faculty_id, COUNT(*) AS pending_requests
+        FROM student_requests
+        WHERE assigned_faculty_id IS NOT NULL AND status IN ('New', 'In progress')
+        GROUP BY assigned_faculty_id
+      `),
+      pool.request().query<CountRow>(`
+        SELECT COUNT(*) AS count
+        FROM documents
+        WHERE document_type <> 'resume' AND LOWER(status) = 'pending'
+      `),
     ])
 
     const applications = new Map<number, string[]>()
@@ -124,20 +203,29 @@ export async function GET(request: NextRequest) {
       documents.set(row.student_id, [...(documents.get(row.student_id) ?? []), row])
     }
 
-    const faculty = facultyResult.recordset.map((row) => ({
-      id: String(row.id),
-      name: `${row.first_name} ${row.last_name}`.trim(),
-      empId: row.employee_id,
-      dept: row.department_code ?? 'Unassigned',
-      designation: row.designation,
-      email: row.email,
-      roles: ['Faculty Mentor'],
-      groups: [],
-      status: row.is_active && row.user_active ? 'Active' : 'Inactive',
-      verified: 0,
-      turnaround: 0,
-      pending: { verifications: 0, requests: 0, reviews: 0 },
-    }))
+    const verificationStats = new Map(
+      facultyVerificationStatsResult.recordset.map((stats) => [stats.faculty_id, stats]),
+    )
+    const requestWorkload = new Map(
+      facultyRequestWorkloadResult.recordset.map((workload) => [workload.faculty_id, workload.pending_requests]),
+    )
+    const faculty = facultyResult.recordset.map((row) => {
+      const stats = verificationStats.get(row.id)
+      return {
+        id: String(row.id),
+        name: `${row.first_name} ${row.last_name}`.trim(),
+        empId: row.employee_id,
+        dept: row.department_code ?? 'Unassigned',
+        designation: row.designation,
+        email: row.email,
+        roles: ['Faculty Mentor'],
+        groups: [],
+        status: row.is_active && row.user_active ? 'Active' : 'Inactive',
+        verified: Number(stats?.verified_this_month ?? 0),
+        turnaround: stats?.average_turnaround_days ? Math.round(stats.average_turnaround_days * 10) / 10 : 0,
+        pending: { verifications: 0, requests: requestWorkload.get(row.id) ?? 0, reviews: 0 },
+      }
+    })
     const approvals = facultyResult.recordset.map((row) => ({
       id: String(row.id),
       name: `${row.first_name} ${row.last_name}`.trim(),
@@ -196,7 +284,43 @@ export async function GET(request: NextRequest) {
       }
     })
 
-    return NextResponse.json({ faculty, approvals, students })
+    const listings = listingsResult.recordset.map((listing) => ({
+      id: String(listing.id),
+      role: listing.role,
+      company: listing.company,
+      source: listing.source === 'College Opportunity'
+        ? 'College'
+        : listing.source === 'Senior Referral'
+          ? 'Referral'
+          : 'Self-Found',
+      branches: parseStringArray(listing.branches),
+      deadline: listing.deadline ? new Date(listing.deadline).toISOString().slice(0, 10) : '',
+      status: listing.is_active ? 'Open' : 'Closed',
+      applicants: Number(listing.applicant_count ?? 0),
+    }))
+
+    const auditCategories = new Set(['Verification', 'Opportunity', 'Settings', 'Moderation', 'User management', 'Announcement'])
+    const audit = auditResult.recordset.map((entry) => {
+      const targetType = entry.target_type?.trim() ?? ''
+      const category = auditCategories.has(targetType) ? targetType : 'Settings'
+      return {
+        id: String(entry.id),
+        actor: entry.actor_name || entry.actor_role || 'System',
+        action: entry.action,
+        category,
+        target: entry.target_id || entry.target_type || 'Platform',
+        time: new Date(entry.created_at).toISOString(),
+      }
+    })
+
+    return NextResponse.json({
+      faculty,
+      approvals,
+      students,
+      listings,
+      audit,
+      unassignedVerificationCount: Number(unassignedVerificationCountResult.recordset[0]?.count ?? 0),
+    })
   } catch (error) {
     return apiErrorResponse(error, 'Next.js admin data request failed')
   }

@@ -5,6 +5,7 @@ import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse, readJson } from '@/lib/server/http'
 import { notify } from '@/lib/server/notifications'
+import { requirePermission } from '@/lib/server/permissions'
 
 const updateSchema = z.object({
   decision: z.enum(['verified', 'rejected', 'additional_proof_required']),
@@ -35,6 +36,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ d
   try {
     const user = await authenticate(request)
     if (user.role !== 'faculty' || user.faculty_id === null) throw new ApiError('Faculty access required.', 403)
+    await requirePermission(user.role, 'verify')
     if (user.department_id === null || !user.department_code) {
       throw new ApiError('Faculty department was not found.', 404)
     }

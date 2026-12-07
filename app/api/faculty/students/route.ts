@@ -88,6 +88,20 @@ function verificationStatus(value: string) {
   } as Record<string, string>)[value] ?? 'Pending'
 }
 
+function documentVerificationStatus(documents: DocumentRow[]) {
+  const visibleDocuments = documents.filter(
+    (document) => document.document_type.trim().toLowerCase() !== 'resume',
+  )
+  if (!visibleDocuments.length) return 'No submissions'
+
+  const statuses = visibleDocuments.map((document) => document.status.trim().toLowerCase())
+  if (statuses.includes('pending')) return 'Pending'
+  if (statuses.includes('additional_proof_required')) return 'Additional Proof Required'
+  if (statuses.includes('rejected')) return 'Rejected'
+  if (statuses.every((status) => status === 'verified' || status === 'approved')) return 'Verified'
+  return 'Pending'
+}
+
 export async function GET(request: NextRequest) {
   try {
     const user = await authenticate(request)
@@ -168,9 +182,7 @@ export async function GET(request: NextRequest) {
               : studentApplications.some((item) => item.status === 'Applied')
                 ? 'Applied'
                 : 'Not started',
-          verification: studentVerifications.length
-            ? verificationStatus(studentVerifications[0].decision)
-            : 'No submissions',
+          verification: documentVerificationStatus(studentDocuments),
           skills: jsonArray(student.skills),
           email: student.email,
           phone: student.phone ?? '',

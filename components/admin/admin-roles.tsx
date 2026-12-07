@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, Lock } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -11,9 +11,14 @@ import { useAdmin } from '@/components/admin/admin-store'
 import { PERMISSIONS, type PermKey, type RoleDef } from '@/lib/admin-data'
 
 export function RolesPermissions() {
-  const { roles, setRoles, log } = useAdmin()
+  const { roles, saveRoles, log } = useAdmin()
   const [draft, setDraft] = useState<RoleDef[]>(roles)
   const [confirming, setConfirming] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    setDraft(roles)
+  }, [roles])
 
   const changed = draft.filter((d) => {
     const orig = roles.find((r) => r.id === d.id)!
@@ -25,14 +30,22 @@ export function RolesPermissions() {
     setDraft((list) => list.map((r) => (r.id === id ? { ...r, perms: { ...r.perms, [key]: v } } : r)))
   }
 
-  function save() {
+  async function save() {
+    setSaving(true)
+    try {
+      await saveRoles(draft)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save role permissions.')
+      setSaving(false)
+      return
+    }
     changed.forEach((d) => {
       const orig = roles.find((r) => r.id === d.id)!
       const diff = PERMISSIONS.filter((p) => orig.perms[p.key] !== d.perms[p.key])
       log('Updated role permissions', 'Settings', d.name, Object.fromEntries(diff.map((p) => [p.label, orig.perms[p.key] ? 'Allowed' : 'Denied'])), Object.fromEntries(diff.map((p) => [p.label, d.perms[p.key] ? 'Allowed' : 'Denied'])))
     })
-    setRoles(draft)
     setConfirming(false)
+    setSaving(false)
     toast.success('Permissions saved')
   }
 
@@ -89,7 +102,7 @@ export function RolesPermissions() {
         </div>
       </Panel>
 
-      <Confirm open={confirming} onClose={() => setConfirming(false)} title="Save permission changes?" confirmLabel="Save changes" destructive={false} onConfirm={save}>
+      <Confirm open={confirming} onClose={() => setConfirming(false)} title="Save permission changes?" confirmLabel={saving ? 'Saving…' : 'Save changes'} destructive={false} confirmDisabled={saving} onConfirm={() => { void save() }}>
         <div className="flex gap-3 rounded-lg border border-warning/30 bg-warning/10 p-3 text-sm">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning-foreground" aria-hidden="true" />
           <div>
@@ -97,7 +110,7 @@ export function RolesPermissions() {
             <ul className="mt-1 list-inside list-disc text-muted-foreground">
               {changed.map((c) => <li key={c.id}>{c.name} ({c.users} users)</li>)}
             </ul>
-            <p className="mt-1 text-muted-foreground">Changes apply on their next page load and are recorded in the audit log.</p>
+            <p className="mt-1 text-muted-foreground">Saved permissions apply to faculty actions immediately. The Admin role remains locked.</p>
           </div>
         </div>
       </Confirm>

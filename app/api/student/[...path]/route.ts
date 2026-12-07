@@ -36,6 +36,31 @@ const accountSchema = z.object({
   ),
   gender: z.string().max(20).optional(),
   address: z.string().max(1000).optional(),
+  about: z.string().max(5000).optional(),
+  portfolioSemesters: z.array(z.object({
+    sem: z.number().int().min(1).max(12),
+    sgpa: z.number().min(0).max(10),
+  })).max(12).optional(),
+  portfolioEducation: z.array(z.object({
+    level: z.string().trim().min(1).max(120),
+    institution: z.string().trim().min(1).max(200),
+    period: z.string().trim().min(1).max(100),
+    score: z.string().trim().min(1).max(100),
+  })).max(20).optional(),
+  portfolioProjects: z.array(z.object({
+    title: z.string().trim().min(1).max(200),
+    summary: z.string().trim().max(3000),
+    tech: z.array(z.string().trim().min(1).max(80)).max(30),
+    url: z.string().trim().max(500).optional().default('').refine((value) => {
+      if (!value) return true
+      try {
+        return ['http:', 'https:'].includes(new URL(value).protocol)
+      } catch {
+        return false
+      }
+    }, 'Project links must be valid HTTP or HTTPS URLs.'),
+  })).max(50).optional(),
+  portfolioAchievements: z.array(z.string().trim().min(1).max(300)).max(100).optional(),
 }).passthrough()
 
 const roadmapSchema = z.object({
@@ -93,6 +118,11 @@ type StudentRow = {
   dob: Date | string | null
   gender: string | null
   address: string | null
+  about: string | null
+  portfolio_semesters: string | { sem: number; sgpa: number }[] | null
+  portfolio_education: string | { level: string; institution: string; period: string; score: string }[] | null
+  portfolio_projects: string | { title: string; summary: string; tech: string[]; url?: string }[] | null
+  portfolio_achievements: string | string[] | null
   roll_number: string
   email: string
   first_name: string
@@ -107,6 +137,21 @@ type DocumentRow = {
   mime_type: string | null
   file_size_bytes: number | null
   title: string
+}
+
+type CertificateDocumentRow = {
+  id: number
+  title: string
+  file_name: string
+  status: string
+  created_at: Date
+}
+
+type AcademicMemoRow = {
+  id: number
+  title: string
+  file_name: string
+  created_at: Date
 }
 
 type StudentSubmissionRow = {
@@ -141,6 +186,18 @@ function arrayValue(value: string | string[] | null): string[] {
     return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
   } catch {
     throw new Error('Stored student profile data is invalid.')
+  }
+}
+
+function jsonObjectArray<T>(value: string | T[] | null, field: string): T[] {
+  if (Array.isArray(value)) return value
+  if (!value) return []
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (Array.isArray(parsed)) return parsed as T[]
+    throw new Error(`Stored ${field} data is invalid.`)
+  } catch {
+    throw new Error(`Stored ${field} data is invalid.`)
   }
 }
 
@@ -335,6 +392,8 @@ async function getAccount(request: NextRequest) {
       SELECT s.id, s.user_id, s.roll_number, s.branch, s.year, s.section, s.cgpa, s.phone,
              s.skills, s.programming_languages, s.tools, s.certifications, s.linked_in, s.github,
              s.preferred_domain, s.preferred_mode, s.preferred_location, s.dob, s.gender, s.address,
+             s.about, s.portfolio_semesters, s.portfolio_education, s.portfolio_projects,
+             s.portfolio_achievements,
              u.email, u.first_name, u.last_name
       FROM students s
       INNER JOIN users u ON u.id = s.user_id
@@ -353,6 +412,63 @@ async function getAccount(request: NextRequest) {
       ORDER BY created_at DESC
     `)
   const resume = resumeResult.recordset[0]
+  const [mentorResult, internshipResult, certificateResult, academicMemoResult] = await Promise.all([
+    pool.request()
+      .input('studentId', sql.Int, studentId)
+      .query<{ first_name: string; last_name: string; designation: string | null }>(`
+        SELECT fu.first_name, fu.last_name, f.designation
+        FROM students s
+        LEFT JOIN faculty f ON f.id = s.mentor_id
+        LEFT JOIN users fu ON fu.id = f.user_id
+        WHERE s.id = @studentId
+      `),
+    pool.request()
+      .input('studentId', sql.Int, studentId)
+      .query<{ id: number; company: string; role: string; duration: string; status: string; offer_status: string | null; certificate_status: string | null }>(`
+        SELECT i.id, i.company, i.role, i.duration, a.status,
+               MAX(CASE WHEN d.document_type = 'offer_letter' THEN d.status END) AS offer_status,
+               MAX(CASE WHEN d.document_type = 'certificate' THEN d.status END) AS certificate_status
+        FROM internship_applications a
+        INNER JOIN internships i ON i.id = a.internship_id
+        LEFT JOIN documents d ON d.internship_id = i.id AND d.student_id = @studentId
+        WHERE a.student_id = @studentId
+        GROUP BY i.id, i.company, i.role, i.duration, a.status
+      `),
+    pool.request()
+      .input('studentId', sql.Int, studentId)
+      .query<CertificateDocumentRow>(`
+        SELECT TOP (10) id, title, file_name, status, created_at
+        FROM documents
+        WHERE student_id = @studentId AND document_type = 'certificate'
+        ORDER BY created_at DESC
+      `),
+    pool.request()
+      .input('studentId', sql.Int, studentId)
+      .query<AcademicMemoRow>(`
+        SELECT TOP (20) id, title, file_name, created_at
+        FROM documents
+        WHERE student_id = @studentId AND document_type = 'marks_memo'
+        ORDER BY created_at DESC, id DESC
+      `),
+  ])
+  const mentor = mentorResult.recordset[0]
+  const mentorName = mentor?.first_name
+    ? `${mentor.first_name} ${mentor.last_name}`.trim()
+    : 'Not assigned'
+  const internshipStatus = (value: string | null) => ({
+    pending: 'Pending',
+    verified: 'Verified',
+    approved: 'Verified',
+    rejected: 'Rejected',
+    additional_proof_required: 'Additional Proof Required',
+  } as Record<string, string>)[value?.trim().toLowerCase() ?? ''] ?? 'Pending'
+  const seenMemoSemesters = new Set<number>()
+  const academicMemos = academicMemoResult.recordset.flatMap((item) => {
+    const semester = Number(item.title.match(/^Semester (\d+) marks memo$/i)?.[1])
+    if (!Number.isInteger(semester) || semester < 1 || semester > 10 || seenMemoSemesters.has(semester)) return []
+    seenMemoSemesters.add(semester)
+    return [{ id: String(item.id), semester, title: item.title, fileName: item.file_name, createdAt: item.created_at.toISOString() }]
+  })
   return NextResponse.json({
     account: {
       fullName: `${student.first_name} ${student.last_name}`.trim(),
@@ -377,6 +493,30 @@ async function getAccount(request: NextRequest) {
         : student.dob?.toISOString().slice(0, 10) ?? '',
       gender: student.gender ?? '',
       address: student.address ?? '',
+      about: student.about ?? '',
+      portfolioSemesters: jsonObjectArray<{ sem: number; sgpa: number }>(student.portfolio_semesters, 'semester portfolio'),
+      portfolioEducation: jsonObjectArray<{ level: string; institution: string; period: string; score: string }>(student.portfolio_education, 'education portfolio'),
+      portfolioProjects: jsonObjectArray<{ title: string; summary: string; tech: string[]; url?: string }>(student.portfolio_projects, 'project portfolio')
+        .map((project) => ({ ...project, url: project.url ?? '' })),
+      portfolioAchievements: arrayValue(student.portfolio_achievements),
+      mentor: mentorName,
+      internships: internshipResult.recordset.map((item) => ({
+        id: String(item.id),
+        company: item.company,
+        role: item.role,
+        period: item.duration,
+        status: item.status,
+        offerStatus: internshipStatus(item.offer_status),
+        certificateStatus: item.certificate_status ? internshipStatus(item.certificate_status) : null,
+      })),
+      certificates: certificateResult.recordset.map((item) => ({
+        id: String(item.id),
+        title: item.title,
+        fileName: item.file_name,
+        status: internshipStatus(item.status),
+        createdAt: item.created_at.toISOString(),
+      })),
+      academicMemos,
       resume: resume ? {
         id: String(resume.id),
         fileName: resume.file_name,
@@ -416,6 +556,16 @@ async function updateAccount(request: NextRequest) {
     .input('genderProvided', sql.Bit, input.gender !== undefined)
     .input('address', sql.NVarChar(1000), input.address?.trim() || null)
     .input('addressProvided', sql.Bit, input.address !== undefined)
+    .input('about', sql.NVarChar(sql.MAX), input.about?.trim() || null)
+    .input('aboutProvided', sql.Bit, input.about !== undefined)
+    .input('portfolioSemesters', sql.NVarChar(sql.MAX), JSON.stringify(input.portfolioSemesters ?? []))
+    .input('semestersProvided', sql.Bit, input.portfolioSemesters !== undefined)
+    .input('portfolioEducation', sql.NVarChar(sql.MAX), JSON.stringify(input.portfolioEducation ?? []))
+    .input('educationProvided', sql.Bit, input.portfolioEducation !== undefined)
+    .input('portfolioProjects', sql.NVarChar(sql.MAX), JSON.stringify(input.portfolioProjects ?? []))
+    .input('projectsProvided', sql.Bit, input.portfolioProjects !== undefined)
+    .input('portfolioAchievements', sql.NVarChar(sql.MAX), JSON.stringify(input.portfolioAchievements ?? []))
+    .input('achievementsProvided', sql.Bit, input.portfolioAchievements !== undefined)
     .query(`
       UPDATE students
       SET branch = @branch, year = @year, section = @section, cgpa = @cgpa, phone = @phone,
@@ -425,6 +575,11 @@ async function updateAccount(request: NextRequest) {
           dob = CASE WHEN @dobProvided = 1 THEN @dob ELSE dob END,
           gender = CASE WHEN @genderProvided = 1 THEN @gender ELSE gender END,
           address = CASE WHEN @addressProvided = 1 THEN @address ELSE address END,
+          about = CASE WHEN @aboutProvided = 1 THEN @about ELSE about END,
+          portfolio_semesters = CASE WHEN @semestersProvided = 1 THEN @portfolioSemesters ELSE portfolio_semesters END,
+          portfolio_education = CASE WHEN @educationProvided = 1 THEN @portfolioEducation ELSE portfolio_education END,
+          portfolio_projects = CASE WHEN @projectsProvided = 1 THEN @portfolioProjects ELSE portfolio_projects END,
+          portfolio_achievements = CASE WHEN @achievementsProvided = 1 THEN @portfolioAchievements ELSE portfolio_achievements END,
           updated_at = GETUTCDATE()
       WHERE id = @studentId
     `)
@@ -443,6 +598,22 @@ async function notifyFacultyReviewers(
   documentId: number,
   documentType: string,
 ) {
+  const studentResult = await pool.request()
+    .input('studentId', sql.Int, studentId)
+    .query<{
+      first_name: string
+      last_name: string
+      roll_number: string
+      section: string | null
+      year: number
+    }>(`
+      SELECT u.first_name, u.last_name, s.roll_number, s.section, s.year
+      FROM students s
+      INNER JOIN users u ON u.id = s.user_id
+      WHERE s.id = @studentId
+    `)
+  const student = studentResult.recordset[0]
+
   let reviewers: { recordset: { id: number }[] }
   try {
     reviewers = await pool.request()
@@ -466,12 +637,17 @@ async function notifyFacultyReviewers(
     return
   }
 
+  const studentName = student ? `${student.first_name} ${student.last_name}`.trim() : 'Unknown student'
+  const rollNumber = student?.roll_number ?? 'N/A'
+  const section = student?.section?.trim() || 'N/A'
+  const year = student?.year?.toString() ?? 'N/A'
+
   const delivery = await notify({
     userIds: reviewerIds,
     type: 'verification',
     category: 'experiences',
     title: 'New submission waiting for verification',
-    message: `A student submitted ${documentType.replaceAll('_', ' ')} documentation for review.`,
+    message: `${studentName} (Roll No: ${rollNumber}, Section: ${section}, Year: ${year}) submitted ${documentType.replaceAll('_', ' ')} documentation for review.`,
     link: '/notifications',
     dedupeKey: `document-submitted:${documentId}`,
     sendEmail: true,
@@ -666,12 +842,22 @@ async function submitSelfFoundInternship(request: NextRequest) {
 async function uploadDocument(request: NextRequest, kind: string) {
   const user = await authenticate(request)
   const studentId = requireStudent(user)
-  if (!['resume', 'offer_letter', 'certificate', 'other'].includes(kind)) {
+  if (!['resume', 'offer_letter', 'certificate', 'other', 'marks_memo'].includes(kind)) {
     throw new ApiError('Unsupported document type.', 422)
   }
   const form = await request.formData()
   const file = form.get('file')
   if (!(file instanceof File)) throw new ApiError('A file is required.', 422)
+
+  const rawSemester = form.get('semester')
+  const semester = kind === 'marks_memo' && typeof rawSemester === 'string' ? Number(rawSemester) : null
+  if (kind === 'marks_memo' && (semester === null || !Number.isInteger(semester) || semester < 1 || semester > 10)) {
+    throw new ApiError('Select a valid semester for the marks memo.', 422)
+  }
+  const title = kind === 'marks_memo' ? `Semester ${semester} marks memo` : file.name
+  if (kind === 'marks_memo' && !['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new ApiError('Marks memos must be a PDF, JPG, PNG, or WebP image.', 422)
+  }
 
   const maxSizeMb = Number.parseInt(process.env.MAX_UPLOAD_SIZE_MB ?? '5', 10)
   if (!Number.isSafeInteger(maxSizeMb) || maxSizeMb < 1) throw new Error('MAX_UPLOAD_SIZE_MB must be a positive integer.')
@@ -691,26 +877,30 @@ async function uploadDocument(request: NextRequest, kind: string) {
       .request()
       .input('studentId', sql.Int, studentId)
       .input('kind', sql.VarChar(60), kind)
+      .input('title', sql.VarChar(200), title.slice(0, 200))
       .input('fileName', sql.VarChar(255), safeName)
       .input('storageKey', sql.VarChar(500), storageKey)
       .input('mimeType', sql.VarChar(100), file.type || null)
       .input('fileSize', sql.Int, file.size)
+      .input('status', sql.VarChar(60), kind === 'marks_memo' ? 'uploaded' : 'pending')
       .input('uploadedBy', sql.VarChar(80), String(user.id))
       .query<{ id: number }>(`
         INSERT INTO documents (student_id, document_type, title, file_name, storage_key, mime_type, file_size_bytes, status, uploaded_by, created_at)
         OUTPUT INSERTED.id
-        VALUES (@studentId, @kind, @fileName, @fileName, @storageKey, @mimeType, @fileSize, 'pending', @uploadedBy, GETUTCDATE())
+        VALUES (@studentId, @kind, @title, @fileName, @storageKey, @mimeType, @fileSize, @status, @uploadedBy, GETUTCDATE())
       `)
-    if (kind !== 'resume') {
+    if (kind !== 'resume' && kind !== 'marks_memo') {
       await notifyFacultyReviewers(pool, studentId, result.recordset[0].id, kind)
     }
     return NextResponse.json({
       document: {
         id: String(result.recordset[0].id),
+        title,
         fileName: safeName,
         storagePath: storageKey,
         mimeType: file.type || 'application/octet-stream',
         sizeBytes: file.size,
+        ...(kind === 'marks_memo' ? { semester, createdAt: new Date().toISOString() } : {}),
       },
     })
   } catch (error) {

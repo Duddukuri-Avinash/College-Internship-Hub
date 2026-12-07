@@ -6,6 +6,7 @@ import { branchCodes } from '@/lib/branches'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse, readJson } from '@/lib/server/http'
 import { notify } from '@/lib/server/notifications'
+import { requirePermission } from '@/lib/server/permissions'
 
 const branchCodeSet = new Set<string>(branchCodes)
 
@@ -394,7 +395,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { facultyId, departmentId } = await requireFaculty(request)
+    const user = await authenticate(request)
+    const { facultyId, departmentId } = requireVerifiedFaculty(user)
+    await requirePermission(user.role, 'post')
     const input = createOpportunitySchema.parse(await readJson(request))
     const pool = await getPool()
     const eligibleUserIds = await findEligibleStudents(pool, input)
@@ -418,7 +421,9 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
-    const { facultyId, departmentId } = await requireFaculty(request)
+    const user = await authenticate(request)
+    const { facultyId, departmentId } = requireVerifiedFaculty(user)
+    await requirePermission(user.role, 'post')
     const { id: rawId, ...input } = updateOpportunitySchema.parse(await readJson(request))
     const id = Number(rawId)
     if (!Number.isSafeInteger(id)) throw new ApiError('Opportunity not found.', 404)

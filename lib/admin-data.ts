@@ -51,7 +51,11 @@ export const PERMISSIONS = [
 ] as const
 export type PermKey = (typeof PERMISSIONS)[number]['key']
 export type RoleDef = { id: string; name: string; users: number; locked?: boolean; perms: Record<PermKey, boolean> }
-export const rolesSeed: RoleDef[] = []
+export const rolesSeed: RoleDef[] = [
+  { id: 'admin', name: 'Admin', users: 0, locked: true, perms: { verify: true, post: true, announce: true, export: true, manage: true } },
+  { id: 'faculty', name: 'Faculty', users: 0, perms: { verify: true, post: true, announce: true, export: true, manage: false } },
+  { id: 'student', name: 'Student', users: 0, perms: { verify: false, post: false, announce: false, export: false, manage: false } },
+]
 
 export type ListingSource = 'College' | 'Self-Found' | 'Referral'
 export type ListingStatus = 'Open' | 'Closed'

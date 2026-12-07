@@ -1,8 +1,8 @@
 'use client'
 
-import { ArrowRight, CalendarClock, FileCheck2, Search, Sparkles, Target, UserRoundPen, Gauge } from 'lucide-react'
+import { ArrowRight, CalendarClock, Download, FileCheck2, Search, Sparkles, Target, UserRoundPen, Gauge } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Panel, StatCard } from '@/components/shared'
+import { Panel, StatCard, VerifyBadge } from '@/components/shared'
 import { InternshipCard } from '@/components/student/internship-card'
 import { daysUntil, formatDate, internships, COLLEGE } from '@/lib/data'
 import type { View } from '@/components/app-shell'
@@ -121,6 +121,35 @@ export function StudentDashboard({ navigate }: { navigate: (v: View) => void }) 
             {notificationsLoading && <p className="text-sm text-muted-foreground">Loading notifications…</p>}
             {notificationsError && <p role="alert" className="text-sm text-destructive">{notificationsError}</p>}
             {!notificationsLoading && notifications.length === 0 && !notificationsError && <p className="text-sm text-muted-foreground">No notifications yet.</p>}
+          </Panel>
+
+          <Panel title="Uploaded certificates">
+            {account?.certificates.length ? (
+              <ul className="flex flex-col gap-3">
+                {account.certificates.map((certificate) => (
+                  <li key={certificate.id} className="flex items-center gap-3 rounded-lg border p-3">
+                    <FileCheck2 className="size-5 shrink-0 text-primary" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium" title={certificate.title}>{certificate.title}</p>
+                      <p className="truncate text-xs text-muted-foreground" title={certificate.fileName}>{certificate.fileName}</p>
+                    </div>
+                    <VerifyBadge status={certificate.status} />
+                    <a
+                      className="text-primary hover:underline"
+                      href={`/api/student/documents/${encodeURIComponent(certificate.id)}/download`}
+                      aria-label={`Download ${certificate.fileName}`}
+                      title={`Download ${certificate.fileName}`}
+                    >
+                      <Download className="size-4" aria-hidden="true" />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {loading ? 'Loading your certificates…' : 'No certificates uploaded yet.'}
+              </p>
+            )}
           </Panel>
         </div>
       </div>
