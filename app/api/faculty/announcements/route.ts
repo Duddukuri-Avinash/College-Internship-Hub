@@ -7,6 +7,7 @@ import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse, readJson } from '@/lib/server/http'
 import { notify } from '@/lib/server/notifications'
 import { requirePermission } from '@/lib/server/permissions'
+import { FACULTY_GROUP_SCOPE_SQL } from '@/lib/faculty-groups'
 
 const announcementSchema = z.object({
   title: z.string().trim().min(5).max(120),
@@ -43,6 +44,7 @@ export async function POST(request: NextRequest) {
       .request()
       .input('departmentId', sql.Int, user.department_id)
       .input('departmentCode', sql.VarChar(20), user.department_code)
+      .input('facultyId', sql.Int, user.faculty_id)
       .input('year', sql.Int, input.audienceType === 'year' ? input.year ?? null : null)
       .input('section', sql.VarChar(10), input.audienceType === 'section' ? input.section ?? null : null)
       .query<RecipientRow>(`
@@ -51,6 +53,7 @@ export async function POST(request: NextRequest) {
         INNER JOIN users u ON u.id = s.user_id
         WHERE u.is_active = 1 AND s.is_active = 1
           AND (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
           AND (@year IS NULL OR s.year = @year)
           AND (@section IS NULL OR s.section = @section)
       `)

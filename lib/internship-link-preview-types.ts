@@ -11,4 +11,10 @@ export type InternshipLinkPreview = {
   deadline?: string
   skills?: string
   description?: string
+  eligibility?: string
+}
+
+export type InternshipLinkPreviewResponse = {
+  preview: InternshipLinkPreview
+  warning?: string
 }

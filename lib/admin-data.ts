@@ -1,5 +1,9 @@
 import { branches as collegeBranches, branchName } from '@/lib/branches'
 import type { VerifyStatus } from '@/lib/data'
+import { DEFAULT_ROLE_PERMISSIONS, type RoleDef } from '@/lib/role-permissions'
+
+export { PERMISSIONS } from '@/lib/role-permissions'
+export type { PermKey, RoleDef } from '@/lib/role-permissions'
 
 export const ADMIN_TODAY = new Date().toISOString().slice(0, 10)
 export const BRANCHES = collegeBranches.map(({ code }) => code)
@@ -42,19 +46,10 @@ export const branchesSeed: Branch[] = collegeBranches.map(({ code }) => ({
 export const sectionsSeed: Section[] = []
 export const academicYearsSeed: AcademicYear[] = []
 
-export const PERMISSIONS = [
-  { key: 'verify', label: 'Verify documents' },
-  { key: 'post', label: 'Post opportunities' },
-  { key: 'announce', label: 'Send announcements' },
-  { key: 'export', label: 'Export reports' },
-  { key: 'manage', label: 'Manage users' },
-] as const
-export type PermKey = (typeof PERMISSIONS)[number]['key']
-export type RoleDef = { id: string; name: string; users: number; locked?: boolean; perms: Record<PermKey, boolean> }
 export const rolesSeed: RoleDef[] = [
-  { id: 'admin', name: 'Admin', users: 0, locked: true, perms: { verify: true, post: true, announce: true, export: true, manage: true } },
-  { id: 'faculty', name: 'Faculty', users: 0, perms: { verify: true, post: true, announce: true, export: true, manage: false } },
-  { id: 'student', name: 'Student', users: 0, perms: { verify: false, post: false, announce: false, export: false, manage: false } },
+  { id: 'admin', name: 'Admin', users: 0, locked: true, perms: { ...DEFAULT_ROLE_PERMISSIONS.admin } },
+  { id: 'faculty', name: 'Faculty', users: 0, perms: { ...DEFAULT_ROLE_PERMISSIONS.faculty } },
+  { id: 'student', name: 'Student', users: 0, perms: { ...DEFAULT_ROLE_PERMISSIONS.student } },
 ]
 
 export type ListingSource = 'College' | 'Self-Found' | 'Referral'
@@ -74,10 +69,10 @@ export type ModItem = {
 }
 export const moderationSeed: ModItem[] = []
 
-export type AnnouncementStatus = 'Sent' | 'Scheduled' | 'Draft'
+export type AnnouncementStatus = 'Sent' | 'Scheduled' | 'Draft' | 'Sending'
 export type AdminAnnouncement = {
   id: string; title: string; body: string; link?: string; audience: string; recipients: number
-  status: AnnouncementStatus; date: string; delivered?: number; opened?: number
+  status: AnnouncementStatus; date: string; delivered?: number; inAppSaved?: number; opened?: number; emailsFailed?: number
 }
 export const announcementsSeed: AdminAnnouncement[] = []
 

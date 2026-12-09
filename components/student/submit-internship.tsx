@@ -1,14 +1,14 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { Check, Clock, Plus, ShieldCheck } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Check, Clock, Plus, ShieldCheck, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { FileDrop, PageHeader, Panel, VerifyBadge, selectClass } from '@/components/shared'
 import { Field, TagInput } from '@/components/student/form-bits'
 import { formatDate } from '@/lib/data'
-import type { InternshipLinkPreview } from '@/lib/internship-link-preview-types'
+import type { InternshipLinkPreviewResponse } from '@/lib/internship-link-preview-types'
 import type { View } from '@/components/app-shell'
 import { cn } from '@/lib/utils'
 
@@ -30,7 +30,7 @@ type Form = {
 }
 
 const blank: Form = { company: '', role: '', description: '', skills: [], eligibility: '', location: '', mode: 'On-site', duration: '', stipend: '', stipendMax: '', url: '', deadline: '', evidenceType: 'Offer letter', evidenceFile: '' }
-type AutoFillField = 'company' | 'role' | 'description' | 'skills' | 'location' | 'mode' | 'duration' | 'stipend' | 'stipendMax' | 'deadline'
+type AutoFillField = 'company' | 'role' | 'description' | 'skills' | 'location' | 'mode' | 'duration' | 'stipend' | 'stipendMax' | 'deadline' | 'eligibility'
 
 const autoFillFieldNames: AutoFillField[] = [
   'company',
@@ -43,6 +43,7 @@ const autoFillFieldNames: AutoFillField[] = [
   'stipend',
   'stipendMax',
   'deadline',
+  'eligibility',
 ]
 
 const timeline = [
@@ -61,8 +62,11 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
   const [previewEnabled, setPreviewEnabled] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewMessage, setPreviewMessage] = useState('')
+  const [posterName, setPosterName] = useState('')
   const automaticFields = useRef(new Set<AutoFillField>())
   const manualFields = useRef(new Set<AutoFillField>())
+  const posterInput = useRef<HTMLInputElement>(null)
+  const lastPreviewSource = useRef<'url' | 'poster' | null>(null)
   const skipInitialPreview = useRef(true)
   const set = <K extends keyof Form>(k: K, v: Form[K]) => {
     if (autoFillFieldNames.includes(k as AutoFillField)) {
@@ -71,6 +75,64 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
     }
     setF((p) => ({ ...p, [k]: v }))
   }
+
+  const applyPreview = useCallback((result: InternshipLinkPreviewResponse, source: 'url' | 'poster') => {
+    const { preview, warning } = result
+    lastPreviewSource.current = source
+    const textFields: Exclude<AutoFillField, 'mode' | 'skills'>[] = [
+      'company',
+      'role',
+      'description',
+      'location',
+      'duration',
+      'stipend',
+      'stipendMax',
+      'deadline',
+      'eligibility',
+    ]
+    setErrors((current) => {
+      const next = { ...current }
+      delete next.url
+      for (const field of textFields) {
+        if (preview[field]?.trim() && !manualFields.current.has(field)) delete next[field]
+      }
+      if (preview.skills && !manualFields.current.has('skills')) delete next.skills
+      return next
+    })
+    setF((current) => {
+      const next = { ...current }
+      for (const field of textFields) {
+        const value = preview[field]
+        if (!value?.trim() || manualFields.current.has(field)) continue
+        if (automaticFields.current.has(field) || !current[field].trim()) {
+          next[field] = value
+          automaticFields.current.add(field)
+        }
+      }
+      const skills = preview.skills
+        ?.split(/[,;\n•]+/)
+        .map((skill) => skill.trim())
+        .filter(Boolean)
+      if (
+        skills?.length
+        && !manualFields.current.has('skills')
+        && (automaticFields.current.has('skills') || !current.skills.length)
+      ) {
+        next.skills = [...new Set(skills)]
+        automaticFields.current.add('skills')
+      }
+      if (
+        preview.mode
+        && !manualFields.current.has('mode')
+        && (automaticFields.current.has('mode') || current.mode === 'On-site')
+      ) {
+        next.mode = preview.mode
+        automaticFields.current.add('mode')
+      }
+      return next
+    })
+    setPreviewMessage(warning ?? 'Available details were filled where possible. Review them before submitting.')
+  }, [])
 
   useEffect(() => {
     if (skipInitialPreview.current) {
@@ -104,62 +166,10 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
         .then(async (response) => {
           const result = await response.json()
           if (!response.ok) throw new Error(result.error ?? 'Could not read details from this link.')
-          return result as { preview: InternshipLinkPreview }
+          return result as InternshipLinkPreviewResponse
         })
-        .then(({ preview }) => {
-          if (!active) return
-          const textFields: Exclude<AutoFillField, 'mode' | 'skills'>[] = [
-            'company',
-            'role',
-            'description',
-            'location',
-            'duration',
-            'stipend',
-            'stipendMax',
-            'deadline',
-          ]
-          setErrors((current) => {
-            const next = { ...current }
-            delete next.url
-            for (const field of textFields) {
-              if (preview[field]?.trim() && !manualFields.current.has(field)) delete next[field]
-            }
-            if (preview.skills && !manualFields.current.has('skills')) delete next.skills
-            return next
-          })
-          setF((current) => {
-            const next = { ...current }
-            for (const field of textFields) {
-              const value = preview[field]
-              if (!value?.trim() || manualFields.current.has(field)) continue
-              if (automaticFields.current.has(field) || !current[field].trim()) {
-                next[field] = value
-                automaticFields.current.add(field)
-              }
-            }
-            const skills = preview.skills
-              ?.split(',')
-              .map((skill) => skill.trim())
-              .filter(Boolean)
-            if (
-              skills?.length
-              && !manualFields.current.has('skills')
-              && (automaticFields.current.has('skills') || !current.skills.length)
-            ) {
-              next.skills = [...new Set(skills)]
-              automaticFields.current.add('skills')
-            }
-            if (
-              preview.mode
-              && !manualFields.current.has('mode')
-              && (automaticFields.current.has('mode') || current.mode === 'On-site')
-            ) {
-              next.mode = preview.mode
-              automaticFields.current.add('mode')
-            }
-            return next
-          })
-          setPreviewMessage('Available details were filled where possible. Review them before submitting.')
+        .then((result: InternshipLinkPreviewResponse) => {
+          if (active) applyPreview(result, 'url')
         })
         .catch((error: unknown) => {
           if (active && !(error instanceof DOMException && error.name === 'AbortError')) {
@@ -176,23 +186,26 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
       window.clearTimeout(timer)
       controller?.abort()
     }
-  }, [f.url, previewEnabled])
+  }, [applyPreview, f.url, previewEnabled])
 
   const setUrl = (value: string) => {
     const previousUrl = f.url.trim()
     if (value.trim() !== previousUrl) {
       const previousAutomaticFields = new Set(automaticFields.current)
+      const previousPreviewSource = lastPreviewSource.current
       automaticFields.current.clear()
       setF((current) => {
         const next = { ...current, url: value }
         for (const field of autoFillFieldNames) {
           if (!previousAutomaticFields.has(field) || manualFields.current.has(field)) continue
+          if (previousPreviewSource === 'poster') continue
           if (field === 'mode') next.mode = 'On-site'
           else if (field === 'skills') next.skills = []
           else next[field] = ''
         }
         return next
       })
+      lastPreviewSource.current = 'url'
       setPreviewEnabled(true)
     } else {
       setF((current) => ({ ...current, url: value }))
@@ -211,6 +224,29 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
       delete next.url
       return next
     })
+  }
+
+  async function uploadPoster(file: File) {
+    setPosterName(file.name)
+    if (file.size > 5_000_000) {
+      setPreviewMessage('Poster files must be 5 MB or smaller.')
+      return
+    }
+
+    const body = new FormData()
+    body.append('poster', file)
+    setPreviewLoading(true)
+    setPreviewMessage('Reading poster…')
+    try {
+      const response = await fetch('/api/faculty/opportunities/preview', { method: 'POST', body })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error ?? 'Could not read this poster.')
+      applyPreview(result as InternshipLinkPreviewResponse, 'poster')
+    } catch (error) {
+      setPreviewMessage(error instanceof Error ? error.message : 'Could not read this poster. You can enter the details manually.')
+    } finally {
+      setPreviewLoading(false)
+    }
   }
 
   async function submit(e: React.FormEvent) {
@@ -415,7 +451,28 @@ export function SubmitInternship({ navigate }: { navigate: (v: View) => void }) 
                 <Input id="sf-stipend-max" type="number" min={0} value={f.stipendMax} onChange={(e) => set('stipendMax', e.target.value)} placeholder="5000" className="h-9" aria-invalid={!!errors.stipendMax || undefined} />
               </Field>
               <Field label="Application URL (required)" htmlFor="sf-url" error={errors.url}>
-                <Input id="sf-url" type="url" value={f.url} onChange={(e) => setUrl(e.target.value)} placeholder="Paste an internship link" className="h-9" aria-invalid={!!errors.url || undefined} />
+                <div className="flex gap-2">
+                  <Input id="sf-url" type="url" value={f.url} onChange={(e) => setUrl(e.target.value)} placeholder="Paste an internship link" className="h-9 min-w-0 flex-1" aria-invalid={!!errors.url || undefined} />
+                  <input
+                    ref={posterInput}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff,application/pdf"
+                    className="sr-only"
+                    aria-label="Choose an internship poster image or PDF"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0]
+                      event.target.value = ''
+                      if (file) void uploadPoster(file)
+                    }}
+                  />
+                  <Button type="button" variant="outline" disabled={previewLoading || submitting} onClick={() => posterInput.current?.click()}>
+                    <Upload /> Upload poster
+                  </Button>
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  {posterName ? `Selected: ${posterName}. ` : ''}
+                  Upload an image or PDF to fill details; the application URL is separate.
+                </span>
               </Field>
               <p className="text-xs text-muted-foreground sm:col-span-2" role="status" aria-live="polite">
                 {previewLoading ? 'Reading details from the link…' : previewMessage}

@@ -3,7 +3,11 @@ import { z } from 'zod'
 
 import { authenticate } from '@/lib/server/auth'
 import { ApiError, apiErrorResponse, readJson } from '@/lib/server/http'
-import { previewInternshipLink } from '@/lib/server/internship-link-preview'
+import {
+  MAX_POSTER_UPLOAD_BYTES,
+  previewInternshipFile,
+  previewInternshipLink,
+} from '@/lib/server/internship-link-preview'
 
 export const runtime = 'nodejs'
 
@@ -20,11 +24,30 @@ export async function POST(request: NextRequest) {
       throw new ApiError('Student or verified faculty access required.', 403)
     }
 
-    const { url } = previewRequestSchema.parse(await readJson(request))
     try {
-      const preview = await previewInternshipLink(url)
-      return NextResponse.json({ preview })
+      const requestContentType = request.headers.get('content-type')?.toLowerCase() ?? ''
+      let result: Awaited<ReturnType<typeof previewInternshipLink>>
+      if (requestContentType.startsWith('multipart/form-data')) {
+        const contentLength = Number(request.headers.get('content-length'))
+        if (Number.isFinite(contentLength) && contentLength > MAX_POSTER_UPLOAD_BYTES + 100_000) {
+          throw new ApiError('The poster upload is too large. Choose a file no larger than 5 MB.', 413)
+        }
+        const formData = await request.formData()
+        const poster = formData.get('poster')
+        if (!(poster instanceof File)) {
+          throw new ApiError('Choose an image or PDF poster to upload.', 422)
+        }
+        if (poster.size > MAX_POSTER_UPLOAD_BYTES) {
+          throw new ApiError('The poster upload is too large. Choose a file no larger than 5 MB.', 413)
+        }
+        result = await previewInternshipFile(Buffer.from(await poster.arrayBuffer()), poster.type)
+      } else {
+        const { url } = previewRequestSchema.parse(await readJson(request))
+        result = await previewInternshipLink(url)
+      }
+      return NextResponse.json(result)
     } catch (error) {
+      if (error instanceof z.ZodError) throw error
       if (error instanceof ApiError) return apiErrorResponse(error, 'Internship link preview failed')
       console.error('Internship link preview failed:', error)
       return NextResponse.json(

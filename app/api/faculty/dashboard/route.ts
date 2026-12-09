@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse } from '@/lib/server/http'
+import { FACULTY_GROUP_SCOPE_SQL } from '@/lib/faculty-groups'
 
 type SummaryRow = {
   students: number
@@ -95,13 +96,15 @@ export async function GET(request: NextRequest) {
       facultyRequest().query<SummaryRow>(`
         SELECT
           (SELECT COUNT(*) FROM students s
-           WHERE s.department_id = @departmentId OR s.branch = @departmentCode) AS students,
+           WHERE (s.department_id = @departmentId OR s.branch = @departmentCode)
+             AND ${FACULTY_GROUP_SCOPE_SQL}) AS students,
           (SELECT COUNT(*) FROM internships i
            WHERE i.is_active = 1
              AND (i.department_id = @departmentId OR i.created_by_faculty_id = @facultyId)) AS active_internships,
           (SELECT COUNT(*) FROM internship_applications a
            INNER JOIN students s ON s.id = a.student_id
            WHERE (s.department_id = @departmentId OR s.branch = @departmentCode)
+             AND ${FACULTY_GROUP_SCOPE_SQL}
              AND a.status = 'Completed') AS completed_internships,
           (SELECT COUNT(*) FROM student_requests r
            WHERE r.assigned_faculty_id = @facultyId
@@ -123,6 +126,7 @@ export async function GET(request: NextRequest) {
         LEFT JOIN internships i ON i.id = d.internship_id
         WHERE d.document_type IN ('offer_letter', 'certificate', 'other')
           AND (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
       `),
       facultyRequest().query<VerificationRow>(`
         SELECT TOP (5)
@@ -134,7 +138,9 @@ export async function GET(request: NextRequest) {
         INNER JOIN users u ON u.id = s.user_id
         LEFT JOIN internships i ON i.id = d.internship_id
         WHERE d.document_type IN ('offer_letter', 'certificate', 'other')
+          AND LOWER(d.status) = 'pending'
           AND (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
         ORDER BY d.created_at DESC, d.id DESC
       `),
       facultyRequest().query<BranchRow>(`
@@ -143,7 +149,8 @@ export async function GET(request: NextRequest) {
                COUNT(DISTINCT CASE WHEN a.status IN ('Selected', 'Completed') THEN s.id END) AS interning
         FROM students s
         LEFT JOIN internship_applications a ON a.student_id = s.id
-        WHERE s.department_id = @departmentId OR s.branch = @departmentCode
+        WHERE (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
         GROUP BY s.branch
         ORDER BY s.branch
       `),

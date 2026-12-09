@@ -63,8 +63,8 @@ export function StudentDashboard({ navigate }: { navigate: (v: View) => void }) 
         <StatCard label="Applications" value="—" hint="No application records" icon={<FileCheck2 className="size-4" />} />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="flex flex-col gap-4 lg:col-span-2">
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-4">
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 font-semibold">
               <Sparkles className="size-4 text-primary" aria-hidden="true" /> Recommended for you
@@ -120,7 +120,7 @@ export function StudentDashboard({ navigate }: { navigate: (v: View) => void }) 
             </ul>
             {notificationsLoading && <p className="text-sm text-muted-foreground">Loading notifications…</p>}
             {notificationsError && <p role="alert" className="text-sm text-destructive">{notificationsError}</p>}
-            {!notificationsLoading && notifications.length === 0 && !notificationsError && <p className="text-sm text-muted-foreground">No notifications yet.</p>}
+            {!notificationsLoading && notifications.length === 0 && !notificationsError && <p className="text-sm text-muted-foreground">No recent notifications.</p>}
           </Panel>
 
           <Panel title="Uploaded certificates">

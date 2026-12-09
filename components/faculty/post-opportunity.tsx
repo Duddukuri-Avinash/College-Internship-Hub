@@ -1,20 +1,20 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { Bell, Save, Users } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Bell, Save, Upload, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Modal, PageHeader, Panel, selectClass } from '@/components/shared'
+import { MultiSelectDropdown } from '@/components/shared/multi-select-dropdown'
 import type { View } from '@/components/app-shell'
 import { useFacultyStore } from '@/components/faculty/faculty-store'
-import { branches, type Mode } from '@/lib/data'
+import { type Mode } from '@/lib/data'
 import { TODAY, type OppStatus, type Opportunity } from '@/lib/faculty-data'
-import { branchName } from '@/lib/branches'
-import type { InternshipLinkPreview } from '@/lib/internship-link-preview-types'
+import type { InternshipLinkPreviewResponse } from '@/lib/internship-link-preview-types'
+import { BranchMultiSelect } from '@/components/shared/branch-multi-select'
 
 type FormState = { company: string; role: string; duration: string; mode: Mode; location: string; stipend: string; stipendMax: string; deadline: string; skills: string; description: string; link: string }
 type AutoFillField = Exclude<keyof FormState, 'link'>
@@ -43,9 +43,62 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
   const [eligibilityLoading, setEligibilityLoading] = useState(true)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewMessage, setPreviewMessage] = useState('')
+  const [posterName, setPosterName] = useState('')
   const automaticFields = useRef(new Set<AutoFillField>())
   const manualFields = useRef(new Set<AutoFillField>())
+  const posterInput = useRef<HTMLInputElement>(null)
+  const lastPreviewSource = useRef<'url' | 'poster' | null>(null)
   const skipInitialPreview = useRef(true)
+
+  const applyPreview = useCallback((result: InternshipLinkPreviewResponse, source: 'url' | 'poster') => {
+    const { preview, warning } = result
+    lastPreviewSource.current = source
+    const textFields: (keyof Omit<FormState, 'link' | 'mode'>)[] = [
+      'company',
+      'role',
+      'location',
+      'duration',
+      'stipend',
+      'stipendMax',
+      'deadline',
+      'skills',
+      'description',
+    ]
+    setErrors((current) => {
+      const next = { ...current, link: undefined }
+      for (const field of textFields) {
+        if (preview[field] && !manualFields.current.has(field)) next[field] = undefined
+      }
+      if (preview.mode && !manualFields.current.has('mode')) next.mode = undefined
+      return next
+    })
+    setForm((current) => {
+      const next = { ...current }
+      for (const field of textFields) {
+        const value = preview[field]
+        if (!value?.trim() || manualFields.current.has(field)) continue
+        if (automaticFields.current.has(field) || !current[field].trim()) {
+          next[field] = value
+          automaticFields.current.add(field)
+        }
+      }
+      if (
+        preview.mode
+        && !manualFields.current.has('mode')
+        && (automaticFields.current.has('mode') || current.mode === 'On-site')
+      ) {
+        next.mode = preview.mode
+        automaticFields.current.add('mode')
+      }
+      return next
+    })
+    const message = warning ?? 'Available details were filled where possible. Review them before publishing.'
+    setPreviewMessage(
+      preview.eligibility
+        ? `${message} Eligibility details were detected; choose the matching branches and years below.`
+        : message,
+    )
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -108,50 +161,10 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
         .then(async (response) => {
           const result = await response.json()
           if (!response.ok) throw new Error(result.error ?? 'Could not read details from this link.')
-          return result as { preview: InternshipLinkPreview }
+          return result as InternshipLinkPreviewResponse
         })
-        .then(({ preview }) => {
-          if (!active) return
-          const textFields: (keyof Omit<FormState, 'link' | 'mode'>)[] = [
-            'company',
-            'role',
-            'location',
-            'duration',
-            'stipend',
-            'stipendMax',
-            'deadline',
-            'skills',
-            'description',
-          ]
-          setErrors((current) => {
-            const next = { ...current, link: undefined }
-            for (const field of textFields) {
-              if (preview[field] && !manualFields.current.has(field)) next[field] = undefined
-            }
-            if (preview.mode && !manualFields.current.has('mode')) next.mode = undefined
-            return next
-          })
-          setForm((current) => {
-            const next = { ...current }
-            for (const field of textFields) {
-              const value = preview[field]
-              if (!value?.trim() || manualFields.current.has(field)) continue
-              if (automaticFields.current.has(field) || !current[field].trim()) {
-                next[field] = value
-                automaticFields.current.add(field)
-              }
-            }
-            if (
-              preview.mode
-              && !manualFields.current.has('mode')
-              && (automaticFields.current.has('mode') || current.mode === 'On-site')
-            ) {
-              next.mode = preview.mode
-              automaticFields.current.add('mode')
-            }
-            return next
-          })
-          setPreviewMessage('Available details were filled where possible. Review them before publishing.')
+        .then((result: InternshipLinkPreviewResponse) => {
+          if (active) applyPreview(result, 'url')
         })
         .catch((error: unknown) => {
           if (active && !(error instanceof DOMException && error.name === 'AbortError')) {
@@ -168,9 +181,8 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
       window.clearTimeout(timer)
       controller?.abort()
     }
-  }, [form.link])
+  }, [applyPreview, form.link])
 
-  const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
   const set = (k: keyof FormState) => (e: { target: { value: string } }) => {
     if (k !== 'link') {
       manualFields.current.add(k)
@@ -183,9 +195,11 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
     const previousLink = form.link.trim()
     if (value.trim() !== previousLink) {
       const previousAutomaticFields = new Set(automaticFields.current)
+      const previousPreviewSource = lastPreviewSource.current
       automaticFields.current.clear()
       setForm((current) => {
         const next = { ...current, link: value }
+        if (previousPreviewSource === 'poster') return next
         if (previousAutomaticFields.has('company') && !manualFields.current.has('company')) next.company = ''
         if (previousAutomaticFields.has('role') && !manualFields.current.has('role')) next.role = ''
         if (previousAutomaticFields.has('duration') && !manualFields.current.has('duration')) next.duration = ''
@@ -198,6 +212,7 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
         if (previousAutomaticFields.has('description') && !manualFields.current.has('description')) next.description = ''
         return next
       })
+      lastPreviewSource.current = 'url'
     } else {
       setForm((current) => ({ ...current, link: value }))
     }
@@ -211,6 +226,29 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
     setPreviewLoading(canPreview && value.trim() !== previousLink)
     setPreviewMessage(canPreview && value.trim() !== previousLink ? 'Checking link details…' : '')
     setErrors((current) => ({ ...current, link: undefined }))
+  }
+
+  async function uploadPoster(file: File) {
+    setPosterName(file.name)
+    if (file.size > 5_000_000) {
+      setPreviewMessage('Poster files must be 5 MB or smaller.')
+      return
+    }
+
+    const body = new FormData()
+    body.append('poster', file)
+    setPreviewLoading(true)
+    setPreviewMessage('Reading poster…')
+    try {
+      const response = await fetch('/api/faculty/opportunities/preview', { method: 'POST', body })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error ?? 'Could not read this poster.')
+      applyPreview(result as InternshipLinkPreviewResponse, 'poster')
+    } catch (error) {
+      setPreviewMessage(error instanceof Error ? error.message : 'Could not read this poster. You can enter the details manually.')
+    } finally {
+      setPreviewLoading(false)
+    }
   }
 
   const validate = (full: boolean) => {
@@ -329,7 +367,28 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
               <div className="flex flex-col gap-1.5 sm:col-span-2"><Label htmlFor="desc">Description</Label><Textarea id="desc" rows={4} value={form.description} onChange={set('description')} placeholder="Responsibilities, selection process…" /></div>
               <div className="flex flex-col gap-1.5 sm:col-span-2">
                 <Label htmlFor="link">Application link</Label>
-                <Input id="link" type="url" maxLength={500} value={form.link} onChange={(event) => setLink(event.target.value)} placeholder="Paste an internship link" aria-invalid={!!errors.link || undefined} />
+                <div className="flex gap-2">
+                  <Input id="link" type="url" maxLength={500} value={form.link} onChange={(event) => setLink(event.target.value)} placeholder="Paste an application link" className="min-w-0 flex-1" aria-invalid={!!errors.link || undefined} />
+                  <input
+                    ref={posterInput}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff,application/pdf"
+                    className="sr-only"
+                    aria-label="Choose an internship poster image or PDF"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0]
+                      event.target.value = ''
+                      if (file) void uploadPoster(file)
+                    }}
+                  />
+                  <Button type="button" variant="outline" disabled={previewLoading || saving} onClick={() => posterInput.current?.click()}>
+                    <Upload /> Upload poster
+                  </Button>
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  {posterName ? `Selected: ${posterName}. ` : ''}
+                  Upload an image or PDF to fill details; the application link is separate.
+                </span>
                 <FieldError msg={errors.link} />
                 <p className="text-xs text-muted-foreground" role="status" aria-live="polite">
                   {previewLoading ? 'Reading details from the link…' : previewMessage}
@@ -340,23 +399,20 @@ export function PostOpportunity({ editId, navigate }: { editId?: string; navigat
           <Panel title="Eligibility criteria">
             <fieldset>
               <legend className="mb-2 text-sm font-medium">Branches</legend>
-              <div className="flex flex-wrap gap-2">
-                {branches.map((b) => (
-                  <label key={b} className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm has-[[data-checked]]:border-primary has-[[data-checked]]:bg-accent">
-                    <Checkbox checked={selected.includes(b)} onCheckedChange={() => { setSelected((s) => toggle(s, b)); setErrors((x) => ({ ...x, eligibility: undefined })) }} /> {branchName(b)}
-                  </label>
-                ))}
-              </div>
+              <BranchMultiSelect
+                value={selected}
+                onChange={(value) => { setSelected(value); setErrors((current) => ({ ...current, eligibility: undefined })) }}
+              />
             </fieldset>
             <fieldset className="mt-4">
               <legend className="mb-2 text-sm font-medium">Year of study</legend>
-              <div className="flex flex-wrap gap-2">
-                {[1, 2, 3, 4].map((y) => (
-                  <label key={y} className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-sm has-[[data-checked]]:border-primary has-[[data-checked]]:bg-accent">
-                    <Checkbox checked={years.includes(y)} onCheckedChange={() => { setYears((s) => toggle(s, y)); setErrors((x) => ({ ...x, eligibility: undefined })) }} /> Year {y}
-                  </label>
-                ))}
-              </div>
+              <MultiSelectDropdown
+                options={[1, 2, 3, 4].map((year) => ({ value: year, label: `Year ${year}` }))}
+                value={years}
+                onChange={(value) => { setYears(value); setErrors((current) => ({ ...current, eligibility: undefined })) }}
+                allLabel="All years"
+                placeholder="Select years"
+              />
             </fieldset>
             <div className="mt-2"><FieldError msg={errors.eligibility} /></div>
           </Panel>

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Archive, ArchiveRestore, Pencil, Plus, Star } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -11,7 +11,7 @@ import { Field } from '@/components/student/form-bits'
 import { Confirm, FilterSelect, Table, Tabs } from '@/components/admin/admin-bits'
 import { useAdmin } from '@/components/admin/admin-store'
 import { facultyPerBranch, SECTIONS, YEARS, type Branch } from '@/lib/admin-data'
-import { branchName } from '@/lib/branches'
+import { MultiSelectDropdown } from '@/components/shared/multi-select-dropdown'
 
 const TABS = ['Branches', 'Sections', 'Academic years', 'Eligibility defaults'] as const
 type Tab = (typeof TABS)[number]
@@ -46,15 +46,16 @@ function Branches() {
   }
 
   function save() {
+    const code = form.code.trim().toUpperCase()
     const er: typeof errors = {}
-    if (!/^[A-Za-z&-]{2,8}$/.test(form.code.trim())) er.code = 'Use 2–8 letters, ampersands or hyphens, e.g. CSE-AIML.'
-    else if (editing === 'new' && branches.some((b) => b.code.toLowerCase() === form.code.trim().toLowerCase())) er.code = 'This code already exists.'
+    if (!/^[A-Z&-]{2,8}$/.test(code)) er.code = 'Use 2–8 letters, ampersands or hyphens, e.g. CSE-AIML.'
+    else if (editing === 'new' && branches.some((b) => b.code.toUpperCase() === code)) er.code = 'This code already exists.'
     if (form.name.trim().length < 3) er.name = 'Enter the full branch name.'
     setErrors(er)
     if (Object.keys(er).length) return
     if (editing === 'new') {
-      setBranches((l) => [...l, { code: form.code.trim(), name: form.name.trim(), students: 0, archived: false }])
-      log('Added branch', 'Settings', form.code.trim())
+      setBranches((l) => [...l, { code, name: form.name.trim(), students: 0, archived: false }])
+      log('Added branch', 'Settings', code)
       toast.success('Branch added')
     } else if (editing) {
       setBranches((l) => l.map((b) => (b.code === editing.code ? { ...b, name: form.name.trim() } : b)))
@@ -128,6 +129,9 @@ function Sections() {
 
   const list = sections.filter((s) => s.branch === branch)
   const studentCount = (b: string, y: number, s: string) => students.filter((x) => x.branch === b && x.year === y && x.section === s).length
+  useEffect(() => {
+    if (active.length && !active.includes(branch)) setBranch(active[0])
+  }, [branches, branch])
 
   function add() {
     const name = form.name.trim().toUpperCase()
@@ -142,7 +146,7 @@ function Sections() {
   return (
     <>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <FilterSelect label="Branch" value={branch} onChange={setBranch} options={active.map((code) => [code, branchName(code)])} />
+        <FilterSelect label="Branch" value={branch} onChange={setBranch} options={branches.filter((item) => !item.archived).map(({ code, name }) => [code, name])} />
         <Button onClick={() => { setForm({ year: '3', name: '' }); setError(''); setAdding(true) }}><Plus /> Add section</Button>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -270,14 +274,13 @@ function Eligibility() {
         </Field>
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1.5 text-sm font-medium">Allowed years</legend>
-          <div className="flex flex-wrap gap-4">
-            {YEARS.map((y) => (
-              <label key={y} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" className="size-4 accent-primary" checked={years.includes(y)} onChange={(e) => setYears((l) => (e.target.checked ? [...l, y] : l.filter((x) => x !== y)))} />
-                Year {y}
-              </label>
-            ))}
-          </div>
+          <MultiSelectDropdown
+            options={YEARS.map((year) => ({ value: year, label: `Year ${year}` }))}
+            value={years}
+            onChange={setYears}
+            allLabel="All years"
+            placeholder="Select years"
+          />
           {errors.years && <p className="text-xs text-destructive" role="alert">{errors.years}</p>}
         </fieldset>
         <Button type="submit" className="w-fit">Save defaults</Button>

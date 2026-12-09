@@ -6,21 +6,6 @@ import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse, readJson } from '@/lib/server/http'
 import { notify } from '@/lib/server/notifications'
 
-const departments: Record<string, string> = {
-  CSE: 'Computer Science and Engineering (CSE)',
-  'CSE-AIML': 'Computer Science and Engineering (AI & ML)',
-  'CSE-DS': 'Computer Science and Engineering (Data Science)',
-  AI: 'Artificial Intelligence (AI)',
-  'AI-DS': 'Artificial Intelligence & Data Science (AI & DS)',
-  QC: 'Quantum Computing',
-  IT: 'Information Technology (IT)',
-  ECE: 'Electronics and Communication Engineering (ECE)',
-  EEE: 'Electrical and Electronics Engineering (EEE)',
-  MECH: 'Mechanical Engineering (MECH)',
-  CIV: 'Civil Engineering (CIV)',
-  CHEM: 'Chemical Engineering (CHEM)',
-}
-
 const registrationSchema = z.object({
   name: z.string().trim().min(3).max(200),
   employeeId: z.string().trim().min(1).max(50),
@@ -40,8 +25,6 @@ export async function POST(request: Request) {
     const input = registrationSchema.parse(await readJson(request))
     const employeeId = input.employeeId.toUpperCase()
     const departmentCode = input.dept.toUpperCase()
-    const departmentName = departments[departmentCode]
-    if (!departmentName) throw new ApiError('Select a valid department.', 400)
 
     const email = input.email.toLowerCase()
     const nameParts = input.name.split(/\s+/, 2)
@@ -65,20 +48,9 @@ export async function POST(request: Request) {
       const department = await transaction
         .request()
         .input('code', sql.VarChar(20), departmentCode)
-        .query<{ id: number }>('SELECT id FROM departments WHERE code = @code')
-      let departmentId = department.recordset[0]?.id
-      if (!departmentId) {
-        const createdDepartment = await transaction
-          .request()
-          .input('code', sql.VarChar(20), departmentCode)
-          .input('name', sql.VarChar(120), departmentName)
-          .query<{ id: number }>(`
-            INSERT INTO departments (code, name, is_active, created_at)
-            OUTPUT INSERTED.id
-            VALUES (@code, @name, 1, GETUTCDATE())
-          `)
-        departmentId = createdDepartment.recordset[0].id
-      }
+        .query<{ id: number }>('SELECT id FROM departments WHERE code = @code AND is_active = 1')
+      const departmentId = department.recordset[0]?.id
+      if (!departmentId) throw new ApiError('Select an active college department.', 422)
 
       const passwordHash = await hashPassword(input.password)
       const user = await transaction

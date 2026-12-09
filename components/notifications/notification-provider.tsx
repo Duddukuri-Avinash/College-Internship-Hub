@@ -69,7 +69,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const response = await fetch('/api/notifications?limit=5', { cache: 'no-store' })
+      const response = await fetch('/api/notifications?limit=5&unread=true', { cache: 'no-store' })
       const result = await readResponse(response) as { notifications: AppNotification[]; unreadCount: number }
       setNotifications(result.notifications)
       setUnreadCount(result.unreadCount)

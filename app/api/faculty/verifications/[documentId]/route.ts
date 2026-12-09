@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse, readJson } from '@/lib/server/http'
+import { FACULTY_GROUP_SCOPE_SQL } from '@/lib/faculty-groups'
 import { notify } from '@/lib/server/notifications'
 import { requirePermission } from '@/lib/server/permissions'
 
@@ -50,6 +51,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ d
       .input('documentId', sql.Int, documentId)
       .input('departmentId', sql.Int, user.department_id)
       .input('departmentCode', sql.VarChar(20), user.department_code)
+      .input('facultyId', sql.Int, user.faculty_id)
       .query<DocumentOwnerRow>(`
         SELECT d.id, d.student_id, d.title, d.document_type, s.user_id AS student_user_id,
                d.internship_id, i.source AS internship_source, i.company AS internship_company,
@@ -59,6 +61,7 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ d
         LEFT JOIN internships i ON i.id = d.internship_id
         WHERE d.id = @documentId AND d.document_type <> 'resume'
           AND (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
       `)
     const document = documentResult.recordset[0]
     if (!document) throw new ApiError('Document not found.', 404)

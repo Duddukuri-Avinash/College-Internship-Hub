@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Bar, PageHeader, Panel, selectClass } from '@/components/shared'
 import { Field, TagInput } from '@/components/student/form-bits'
-import { branches } from '@/lib/branches'
+import { branches as defaultBranches } from '@/lib/branches'
 import type { View } from '@/components/app-shell'
 import { cn } from '@/lib/utils'
 import { useStudentAccount } from '@/components/student/student-account-provider'
@@ -35,20 +35,41 @@ type Form = {
   address: string
   resume: string
   about: string
-  semesters: { sem: string; sgpa: string }[]
   education: { level: string; institution: string; period: string; score: string }[]
   projects: { title: string; summary: string; tech: string[]; url: string }[]
   achievements: string[]
 }
 
-const empty: Form = { branch: '', year: '', section: '', cgpa: '', skills: [], languages: [], tools: [], certifications: [], linkedin: '', github: '', domain: '', mode: '', location: '', dob: '', gender: '', address: '', resume: '', about: '', semesters: [], education: [], projects: [], achievements: [] }
+const empty: Form = { branch: '', year: '', section: '', cgpa: '', skills: [], languages: [], tools: [], certifications: [], linkedin: '', github: '', domain: '', mode: '', location: '', dob: '', gender: '', address: '', resume: '', about: '', education: [], projects: [], achievements: [] }
 
 export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View) => void; firstLogin: boolean; name?: string }) {
-  const { account, resume: savedResume, loading, updateStudentDetails, uploadResume, uploadAcademicMemo } = useStudentAccount()
+  const { account, resume: savedResume, loading, updateStudentDetails, uploadResume } = useStudentAccount()
   const [f, setF] = useState<Form>(empty)
+  const [academicOptions, setAcademicOptions] = useState({
+    branches: defaultBranches,
+    sections: defaultBranches.flatMap(({ code }) => [1, 2, 3, 4].flatMap((year) => ['A', 'B', 'C', 'D'].map((section) => ({ branch: code, year, name: section })))),
+    years: [1, 2, 3, 4],
+  })
   const [saving, setSaving] = useState(false)
-  const [uploadingSemester, setUploadingSemester] = useState<number | null>(null)
   const initialized = useRef(false)
+  useEffect(() => {
+    let active = true
+    void fetch('/api/academic-options', { cache: 'no-store' })
+      .then(async (response) => {
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error || 'Could not load academic options.')
+        return result as typeof academicOptions
+      })
+      .then((result) => {
+        if (active) setAcademicOptions(result)
+      })
+      .catch((error: unknown) => {
+        if (active) toast.error(error instanceof Error ? error.message : 'Could not load academic options.')
+      })
+    return () => {
+      active = false
+    }
+  }, [])
   useEffect(() => {
     if (!account || initialized.current) return
     initialized.current = true
@@ -72,7 +93,6 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
       address: account.address,
       resume: savedResume?.fileName ?? current.resume,
       about: account.about ?? '',
-      semesters: (account.portfolioSemesters ?? []).map((item) => ({ sem: String(item.sem), sgpa: String(item.sgpa) })),
       education: (account.portfolioEducation ?? []).map((item) => ({ ...item })),
       projects: (account.portfolioProjects ?? []).map((item) => ({ ...item, url: item.url ?? '', tech: [...item.tech] })),
       achievements: account.portfolioAchievements ?? [],
@@ -95,30 +115,6 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
   )
   const doneCount = checklist.filter((c) => c.done).length
   const pct = Math.round((doneCount / checklist.length) * 100)
-
-  async function onMarksMemo(e: ChangeEvent<HTMLInputElement>, semester: number) {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-    if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      toast.error('Marks memos must be a PDF, JPG, PNG, or WebP image.')
-      return
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error('File is too large. Maximum size is 5 MB.')
-      return
-    }
-    setUploadingSemester(semester)
-    try {
-      await uploadAcademicMemo(file, semester)
-      toast.success(`Semester ${semester} marks memo uploaded.`)
-    } catch (error) {
-      console.error('Unable to upload marks memo:', error)
-      toast.error(error instanceof Error ? error.message : 'Unable to upload marks memo.')
-    } finally {
-      setUploadingSemester(null)
-    }
-  }
 
   async function onResume(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -146,19 +142,6 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
     e.preventDefault()
     setSaving(true)
     try {
-      const semesterRows = f.semesters.filter((item) => item.sem.trim() || item.sgpa.trim())
-      const portfolioSemesters = semesterRows.map((item) => {
-        const sem = Number(item.sem)
-        const sgpa = Number(item.sgpa)
-        if (!item.sem.trim() || !item.sgpa.trim() || !Number.isInteger(sem) || sem < 1 || sem > 8 || !Number.isFinite(sgpa) || sgpa < 0 || sgpa > 10) {
-          throw new Error('Enter a semester from 1 to 8 and an SGPA from 0 to 10.')
-        }
-        return { sem, sgpa }
-      })
-      if (new Set(portfolioSemesters.map((item) => item.sem)).size !== portfolioSemesters.length) {
-        throw new Error('Each semester can only be added once.')
-      }
-
       const educationRows = f.education.filter((item) => item.level || item.institution || item.period || item.score)
       if (educationRows.some((item) => !item.level.trim() || !item.institution.trim() || !item.period.trim() || !item.score.trim())) {
         throw new Error('Complete the qualification, institution, period, and score for each education record.')
@@ -208,7 +191,6 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
         gender: f.gender,
         address: f.address,
         about: f.about,
-        portfolioSemesters,
         portfolioEducation,
         portfolioProjects,
         portfolioAchievements: f.achievements,
@@ -227,7 +209,7 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
     <>
       <PageHeader
         title={firstLogin ? `Welcome${name ? `, ${name.split(' ')[0]}` : ''}. Set up your profile` : 'Edit Profile'}
-        description="Your academic details, skills, links, preferences, and resume are saved to your student account."
+        description="Your profile details, skills, links, preferences, and resume are saved to your student account."
       />
 
       {firstLogin && (
@@ -287,56 +269,8 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
             </Field>
           </Panel>
 
-          <Panel title="Academic records & projects">
+          <Panel title="Education & projects">
             <div className="grid gap-4">
-              <section className="flex flex-col gap-3">
-                <div>
-                  <h3 className="text-sm font-medium">Semester results and marks memos</h3>
-                  <p className="mt-1 text-xs text-muted-foreground">Add your semester and SGPA, then upload its marks memo as a PDF or image.</p>
-                </div>
-                {f.semesters.map((item, index) => {
-                  const semesterNumber = Number(item.sem)
-                  const memo = account?.academicMemos.find((record) => record.semester === semesterNumber)
-                  return (
-                    <div key={`semester-${index}`} className="grid gap-3 rounded-lg border p-3 sm:grid-cols-[120px_140px_1fr_auto] sm:items-end">
-                      <Field label="Semester" htmlFor={`ob-semester-${index}`}>
-                        <select
-                          id={`ob-semester-${index}`}
-                          className={selectClass}
-                          value={item.sem}
-                          onChange={(e) => set('semesters', f.semesters.map((row, i) => i === index ? { ...row, sem: e.target.value } : row))}
-                        >
-                          <option value="">Select</option>
-                          {Array.from({ length: 8 }, (_, i) => String(i + 1)).map((sem) => <option key={sem} value={sem}>Semester {sem}</option>)}
-                        </select>
-                      </Field>
-                      <Field label="SGPA" htmlFor={`ob-sgpa-${index}`}>
-                        <Input id={`ob-sgpa-${index}`} type="number" min="0" max="10" step="0.01" value={item.sgpa} placeholder="e.g. 8.5" onChange={(e) => set('semesters', f.semesters.map((row, i) => i === index ? { ...row, sgpa: e.target.value } : row))} />
-                      </Field>
-                      <div className="flex min-w-0 flex-col gap-1.5">
-                        {memo && (
-                          <a className="truncate text-xs text-primary hover:underline" href={`/api/student/documents/${encodeURIComponent(memo.id)}/download`} title={memo.fileName}>
-                            Download uploaded memo: {memo.fileName}
-                          </a>
-                        )}
-                        <label className="inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-input px-3 text-sm hover:bg-accent">
-                          <Upload className="size-4" aria-hidden="true" />
-                          {uploadingSemester === semesterNumber ? 'Uploading…' : memo ? 'Replace marks memo' : 'Upload marks memo'}
-                          <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" className="sr-only" disabled={!Number.isInteger(semesterNumber) || semesterNumber < 1 || semesterNumber > 8 || uploadingSemester !== null} onChange={(event) => { void onMarksMemo(event, semesterNumber) }} />
-                        </label>
-                        <p className="text-xs text-muted-foreground">PDF/JPG/PNG/WebP · up to 5 MB</p>
-                      </div>
-                      <Button type="button" variant="ghost" size="sm" disabled={uploadingSemester === semesterNumber} onClick={() => set('semesters', f.semesters.filter((_, i) => i !== index))}>
-                        <Trash2 /> Remove
-                      </Button>
-                    </div>
-                  )
-                })}
-                <Button type="button" variant="outline" className="self-start" onClick={() => set('semesters', [...f.semesters, { sem: '', sgpa: '' }])}>
-                  <Plus /> Add semester
-                </Button>
-              </section>
-
               <section className="flex flex-col gap-3 border-t pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -410,15 +344,18 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
               <Field label="Branch" htmlFor="ob-branch">
                 <select id="ob-branch" className={selectClass} value={f.branch} onChange={(e) => set('branch', e.target.value)} required disabled={loading}>
                   <option value="">Select</option>
-                  {branches.map((branch) => (
+                  {academicOptions.branches.map((branch) => (
                     <option key={branch.code} value={branch.code}>{branch.name}</option>
                   ))}
+                  {f.branch && !academicOptions.branches.some((branch) => branch.code === f.branch) && (
+                    <option value={f.branch}>{f.branch} (archived)</option>
+                  )}
                 </select>
               </Field>
               <Field label="Year" htmlFor="ob-year">
                 <select id="ob-year" className={selectClass} value={f.year} onChange={(e) => set('year', e.target.value)} required>
                   <option value="">Select</option>
-                  {[1, 2, 3, 4].map((y) => (
+                  {academicOptions.years.map((y) => (
                     <option key={y} value={y}>
                       Year {y}
                     </option>
@@ -428,9 +365,14 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
               <Field label="Section" htmlFor="ob-section">
                 <select id="ob-section" className={selectClass} value={f.section} onChange={(e) => set('section', e.target.value)} required>
                   <option value="">Select</option>
-                  {['A', 'B', 'C', 'D'].map((s) => (
-                    <option key={s}>{s}</option>
+                  {academicOptions.sections
+                    .filter((section) => section.branch === f.branch && section.year === Number(f.year))
+                    .map((section) => (
+                    <option key={section.name}>{section.name}</option>
                   ))}
+                  {f.section && !academicOptions.sections.some((section) => section.branch === f.branch && section.year === Number(f.year) && section.name === f.section) && (
+                    <option value={f.section}>{f.section} (archived)</option>
+                  )}
                 </select>
               </Field>
               <Field label="CGPA" htmlFor="ob-cgpa" hint="Enter a value from 0 to 10.">

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Bell, BriefcaseBusiness, CheckCheck, ChevronDown, CircleHelp, FileCheck2, Megaphone, Trash2, UserRound } from 'lucide-react'
+import { Bell, BriefcaseBusiness, CalendarDays, CheckCheck, ChevronDown, CircleHelp, FileCheck2, Megaphone, Trash2, Trophy, UserRound } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { PageHeader, Panel } from '@/components/shared'
@@ -16,6 +16,8 @@ const icons: Record<string, typeof Bell> = {
   question: CircleHelp,
   account: UserRound,
   verification: FileCheck2,
+  contest: Trophy,
+  event: CalendarDays,
 }
 
 export function relativeTime(value: string) {
@@ -103,6 +105,9 @@ export function NotificationsPage({ navigate }: { navigate: (view: View) => void
         window.open(notification.link, '_blank', 'noopener,noreferrer')
       } else if (notification.link === '/notifications') {
         navigate({ name: 'notifications' })
+      } else if (notification.link?.startsWith('/student-events')) {
+        const type = new URL(notification.link, window.location.origin).searchParams.get('type')
+        navigate({ name: 'student-events', tab: type === 'event' ? 'event' : 'contest' })
       } else if (notification.link) {
         const internshipMatch = notification.link.match(/^\/internships\/([1-9]\d*)$/)
         if (internshipMatch) navigate({ name: 'internship', id: internshipMatch[1] })

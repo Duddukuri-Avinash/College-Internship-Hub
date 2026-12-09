@@ -9,6 +9,7 @@ import { Switch } from '@/components/student/form-bits'
 import { Confirm } from '@/components/admin/admin-bits'
 import { useAdmin } from '@/components/admin/admin-store'
 import { PERMISSIONS, type PermKey, type RoleDef } from '@/lib/admin-data'
+import { permissionAppliesToRole } from '@/lib/role-permissions'
 
 export function RolesPermissions() {
   const { roles, saveRoles, log } = useAdmin()
@@ -59,6 +60,7 @@ export function RolesPermissions() {
                 <th className="whitespace-nowrap px-4 py-3 font-medium">Role</th>
                 <th className="whitespace-nowrap px-4 py-3 font-medium">Users</th>
                 {PERMISSIONS.map((p) => <th key={p.key} className="whitespace-nowrap px-4 py-3 text-center font-medium">{p.label}</th>)}
+                <th className="whitespace-nowrap px-4 py-3 text-center font-medium">Manage users</th>
               </tr>
             </thead>
             <tbody>
@@ -77,12 +79,15 @@ export function RolesPermissions() {
                       <div className="flex justify-center">
                         {r.locked ? (
                           <span className="text-xs text-muted-foreground">Always</span>
-                        ) : (
+                        ) : permissionAppliesToRole(p.key, r.id) ? (
                           <Switch checked={r.perms[p.key]} onChange={(v) => toggle(r.id, p.key, v)} label={`${p.label} for ${r.name}`} />
+                        ) : (
+                          <span className="text-xs text-muted-foreground">{p.roles[0] === 'faculty' ? 'Faculty only' : 'Student only'}</span>
                         )}
                       </div>
                     </td>
                   ))}
+                  <td className="px-4 py-3 text-center text-xs text-muted-foreground">{r.locked ? 'Always' : 'Admin only'}</td>
                 </tr>
               ))}
             </tbody>
@@ -110,7 +115,7 @@ export function RolesPermissions() {
             <ul className="mt-1 list-inside list-disc text-muted-foreground">
               {changed.map((c) => <li key={c.id}>{c.name} ({c.users} users)</li>)}
             </ul>
-            <p className="mt-1 text-muted-foreground">Saved permissions apply to faculty actions immediately. The Admin role remains locked.</p>
+            <p className="mt-1 text-muted-foreground">Saved permissions apply immediately. User management remains admin-only, and the Admin role is locked.</p>
           </div>
         </div>
       </Confirm>

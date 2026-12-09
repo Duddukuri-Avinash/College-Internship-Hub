@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowLeft, CheckCircle2, Clock } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -10,7 +10,9 @@ import { Field } from '@/components/student/form-bits'
 import { Heading, PasswordInput, Shell, passwordStrength } from '@/components/auth/auth-bits'
 import type { AuthScreen } from '@/components/auth/auth-flow'
 import { registerFaculty, type AuthProfile } from '@/lib/supabase/auth'
-import { branches as departments } from '@/lib/branches'
+import { branches as defaultDepartments } from '@/lib/branches'
+
+type DepartmentOption = { code: string; name: string }
 
 export type RegisteredFaculty = {
   name: string
@@ -91,10 +93,29 @@ export function FacultyLogin({ setScreen, onLoggedIn, onStudentLogin, onAdminLog
 
 export function FacultyRegister({ setScreen, setFaculty }: { setScreen: (s: AuthScreen) => void; setFaculty: (f: RegisteredFaculty) => void }) {
   const [f, setF] = useState({ name: '', employeeId: '', dept: '', designation: '', email: '', phone: '', password: '', confirm: '' })
+  const [departments, setDepartments] = useState<DepartmentOption[]>([...defaultDepartments])
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState(false)
   const set = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }))
   const strength = passwordStrength(f.password)
+  useEffect(() => {
+    let active = true
+    void fetch('/api/academic-options', { cache: 'no-store' })
+      .then(async (response) => {
+        const result: { branches?: DepartmentOption[]; error?: string } = await response.json()
+        if (!response.ok) throw new Error(result.error || 'Could not load departments.')
+        return result
+      })
+      .then((result) => {
+        if (active && result.branches) setDepartments(result.branches)
+      })
+      .catch((cause: unknown) => {
+        if (active) toast.error(cause instanceof Error ? cause.message : 'Could not load departments.')
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   async function submit(ev: React.FormEvent) {
     ev.preventDefault()

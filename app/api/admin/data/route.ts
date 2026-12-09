@@ -4,6 +4,7 @@ import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse } from '@/lib/server/http'
 import { getProfileCompletion } from '@/lib/student-metrics'
+import { formatFacultyGroup } from '@/lib/faculty-groups'
 
 type FacultyRow = {
   id: number
@@ -16,7 +17,16 @@ type FacultyRow = {
   is_active: boolean
   user_active: boolean
   is_verified: boolean
+  registration_status: string | null
+  registration_note: string | null
   created_at: Date
+}
+
+type FacultyGroupRow = {
+  faculty_id: number
+  branch_code: string
+  year: number
+  section_name: string
 }
 
 type StudentRow = {
@@ -81,6 +91,11 @@ type AuditRow = {
   created_at: Date
 }
 
+type AuditDetails = {
+  before?: Record<string, string>
+  after?: Record<string, string>
+}
+
 type FacultyVerificationStatsRow = {
   faculty_id: number
   verified_this_month: number
@@ -114,21 +129,42 @@ function verificationStatus(value: string) {
   } as Record<string, string>)[value] ?? 'Pending'
 }
 
+function auditDetails(value: string | null): AuditDetails {
+  if (!value) return {}
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const details = parsed as Record<string, unknown>
+    const strings = (entry: unknown) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return undefined
+      return Object.fromEntries(Object.entries(entry).filter((item): item is [string, string] => typeof item[1] === 'string'))
+    }
+    return { before: strings(details.before), after: strings(details.after) }
+  } catch {
+    return {}
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     const user = await authenticate(request)
     if (user.role !== 'admin') throw new ApiError('Administrator access required.', 403)
 
     const pool = await getPool()
-    const [facultyResult, studentsResult, applicationsResult, documentsResult, listingsResult, auditResult, facultyVerificationStatsResult, facultyRequestWorkloadResult, unassignedVerificationCountResult] = await Promise.all([
+    const [facultyResult, facultyGroupsResult, studentsResult, applicationsResult, documentsResult, listingsResult, auditResult, facultyVerificationStatsResult, facultyRequestWorkloadResult, unassignedVerificationCountResult] = await Promise.all([
       pool.request().query<FacultyRow>(`
         SELECT f.id, u.first_name, u.last_name, f.employee_id, d.code AS department_code,
                f.designation, u.email, f.is_active, u.is_active AS user_active,
-               f.is_verified, f.created_at
+               f.is_verified, f.registration_status, f.registration_note, f.created_at
         FROM faculty f
         INNER JOIN users u ON u.id = f.user_id
         LEFT JOIN departments d ON d.id = f.department_id
         ORDER BY f.created_at DESC
+      `),
+      pool.request().query<FacultyGroupRow>(`
+        SELECT faculty_id, branch_code, year, section_name
+        FROM faculty_group_assignments
+        ORDER BY branch_code, year, section_name
       `),
       pool.request().query<StudentRow>(`
         SELECT s.id, u.first_name, u.last_name, s.roll_number, s.branch, d.code AS department_code,
@@ -154,6 +190,7 @@ export async function GET(request: NextRequest) {
         SELECT i.id, i.role, i.company, i.source, i.branches, i.deadline, i.is_active,
                (SELECT COUNT(*) FROM internship_applications a WHERE a.internship_id = i.id) AS applicant_count
         FROM internships i
+        WHERE COALESCE(i.publication_status, '') <> 'Removed'
         ORDER BY i.created_at DESC
       `),
       pool.request().query<AuditRow>(`
@@ -209,6 +246,16 @@ export async function GET(request: NextRequest) {
     const requestWorkload = new Map(
       facultyRequestWorkloadResult.recordset.map((workload) => [workload.faculty_id, workload.pending_requests]),
     )
+    const facultyGroups = new Map<number, string[]>()
+    for (const group of facultyGroupsResult.recordset) {
+      const groups = facultyGroups.get(group.faculty_id) ?? []
+      groups.push(formatFacultyGroup({
+        branch: group.branch_code,
+        year: group.year,
+        section: group.section_name,
+      }))
+      facultyGroups.set(group.faculty_id, groups)
+    }
     const faculty = facultyResult.recordset.map((row) => {
       const stats = verificationStats.get(row.id)
       return {
@@ -219,7 +266,7 @@ export async function GET(request: NextRequest) {
         designation: row.designation,
         email: row.email,
         roles: ['Faculty Mentor'],
-        groups: [],
+        groups: facultyGroups.get(row.id) ?? [],
         status: row.is_active && row.user_active ? 'Active' : 'Inactive',
         verified: Number(stats?.verified_this_month ?? 0),
         turnaround: stats?.average_turnaround_days ? Math.round(stats.average_turnaround_days * 10) / 10 : 0,
@@ -234,7 +281,14 @@ export async function GET(request: NextRequest) {
       designation: row.designation,
       email: row.email,
       date: new Date(row.created_at).toISOString(),
-      status: row.is_verified ? 'Approved' : 'Pending',
+      status: row.is_verified
+        ? 'Approved'
+        : row.registration_status === 'Rejected'
+          ? 'Rejected'
+          : row.registration_status === 'Correction requested'
+            ? 'Correction requested'
+            : 'Pending',
+      ...(row.registration_note ? { note: row.registration_note } : {}),
     }))
     const students = studentsResult.recordset.map((row) => {
       const studentApplications = applications.get(row.id) ?? []
@@ -310,6 +364,7 @@ export async function GET(request: NextRequest) {
         category,
         target: entry.target_id || entry.target_type || 'Platform',
         time: new Date(entry.created_at).toISOString(),
+        ...auditDetails(entry.details),
       }
     })
 

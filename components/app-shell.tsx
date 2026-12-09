@@ -6,6 +6,7 @@ import {
   Bell,
   BookOpenCheck,
   Briefcase,
+  CalendarDays,
   ClipboardCheck,
   GraduationCap,
   LayoutDashboard,
@@ -42,6 +43,8 @@ export type Role = 'student' | 'faculty' | 'admin'
 export type View =
   | { name: 'student-dashboard' }
   | { name: 'discover' }
+  | { name: 'hackathons'; tab?: 'contest' | 'event' }
+  | { name: 'student-events'; tab?: 'contest' | 'event' }
   | { name: 'internship'; id: string }
   | { name: 'my-internships' }
   | { name: 'seniors' }
@@ -59,6 +62,7 @@ export type View =
   | { name: 'post-opportunity'; editId?: string }
   | { name: 'verification'; tab?: string }
   | { name: 'faculty-opportunities' }
+  | { name: 'faculty-hackathons' }
   | { name: 'faculty-students'; quick?: 'without' }
   | { name: 'faculty-student'; id: string }
   | { name: 'faculty-requests' }
@@ -73,6 +77,8 @@ const nav: Record<Role, NavItem[]> = {
   student: [
     { label: 'Dashboard', icon: <LayoutDashboard />, view: { name: 'student-dashboard' }, match: ['student-dashboard'] },
     { label: 'Find Internships', icon: <Search />, view: { name: 'discover' }, match: ['discover', 'internship'] },
+    { label: 'Hackathons', icon: <CalendarDays />, view: { name: 'hackathons' }, match: ['hackathons'] },
+    { label: 'Contests & Events', icon: <CalendarDays />, view: { name: 'student-events' }, match: ['student-events'] },
     { label: 'My Internships', icon: <Briefcase />, view: { name: 'my-internships' }, match: ['my-internships'] },
     { label: 'Learn from Seniors', icon: <BookOpenCheck />, view: { name: 'seniors' }, match: ['seniors', 'experience', 'share-experience'] },
     { label: 'My Profile', icon: <UserRound />, view: { name: 'profile' }, match: ['profile', 'onboarding'] },
@@ -86,6 +92,7 @@ const nav: Record<Role, NavItem[]> = {
     { label: 'Verification Center', icon: <ClipboardCheck />, view: { name: 'verification' }, match: ['verification'] },
     { label: 'Post Opportunity', icon: <Megaphone />, view: { name: 'post-opportunity' }, match: ['post-opportunity'] },
     { label: 'Manage Opportunities', icon: <Briefcase />, view: { name: 'faculty-opportunities' }, match: ['faculty-opportunities'] },
+    { label: 'Hackathons', icon: <CalendarDays />, view: { name: 'faculty-hackathons' }, match: ['faculty-hackathons'] },
     { label: 'Students', icon: <GraduationCap />, view: { name: 'faculty-students' }, match: ['faculty-students', 'faculty-student'] },
     { label: 'Requests', icon: <Inbox />, view: { name: 'faculty-requests' }, match: ['faculty-requests'] },
     { label: 'Reports', icon: <BarChart3 />, view: { name: 'faculty-reports' }, match: ['faculty-reports'] },
@@ -126,7 +133,10 @@ export function AppShell({ role, profile, view, onNavigate, onBack, canGoBack, o
       setNotifOpen(false)
       if (link && /^https?:\/\//i.test(link)) window.open(link, '_blank', 'noopener,noreferrer')
       else if (link === '/notifications') onNavigate({ name: 'notifications' })
-      else if (link) {
+      else if (link?.startsWith('/student-events')) {
+        const type = new URL(link, window.location.origin).searchParams.get('type')
+        onNavigate({ name: 'student-events', tab: type === 'event' ? 'event' : 'contest' })
+      } else if (link) {
         const internshipMatch = link.match(/^\/internships\/([1-9]\d*)$/)
         if (internshipMatch) onNavigate({ name: 'internship', id: internshipMatch[1] })
         else if (link.startsWith('/')) window.location.assign(link)
@@ -233,7 +243,7 @@ export function AppShell({ role, profile, view, onNavigate, onBack, canGoBack, o
                 </div>
                 {notificationsError && <p className="px-2 py-2 text-xs text-destructive" role="alert">{notificationsError}</p>}
                 {notificationsLoading ? <p className="px-2 py-4 text-center text-sm text-muted-foreground">Loading notifications…</p>
-                  : notifications.length === 0 ? <p className="px-2 py-4 text-center text-sm text-muted-foreground">No notifications yet.</p>
+                  : notifications.length === 0 ? <p className="px-2 py-4 text-center text-sm text-muted-foreground">No recent notifications.</p>
                     : <ul className="flex max-h-96 flex-col gap-1 overflow-y-auto">{notifications.map((item) => (
                       <NotificationRow key={item.id} notification={item} onOpen={(notification) => { void openNotification(notification.id, notification.link, notification.isRead) }} />
                     ))}</ul>}

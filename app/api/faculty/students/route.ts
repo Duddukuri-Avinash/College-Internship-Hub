@@ -4,6 +4,7 @@ import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse } from '@/lib/server/http'
 import { getInternshipReadiness } from '@/lib/student-metrics'
+import { FACULTY_GROUP_SCOPE_SQL } from '@/lib/faculty-groups'
 
 type StudentRow = {
   id: number
@@ -112,6 +113,7 @@ export async function GET(request: NextRequest) {
     const params = () => pool.request()
       .input('departmentId', sql.Int, user.department_id)
       .input('departmentCode', sql.VarChar(20), user.department_code)
+      .input('facultyId', sql.Int, user.faculty_id)
     const [studentsResult, applicationsResult, documentsResult, verificationsResult] = await Promise.all([
       params().query<StudentRow>(`
         SELECT s.id, u.first_name, u.last_name, s.roll_number, s.branch, s.year, s.section,
@@ -123,7 +125,8 @@ export async function GET(request: NextRequest) {
                ) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS has_resume
         FROM students s
         INNER JOIN users u ON u.id = s.user_id
-        WHERE s.department_id = @departmentId OR s.branch = @departmentCode
+        WHERE (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
         ORDER BY s.created_at DESC
       `),
       params().query<ApplicationRow>(`
@@ -131,19 +134,22 @@ export async function GET(request: NextRequest) {
         FROM internship_applications a
         INNER JOIN students s ON s.id = a.student_id
         INNER JOIN internships i ON i.id = a.internship_id
-        WHERE s.department_id = @departmentId OR s.branch = @departmentCode
+        WHERE (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
       `),
       params().query<DocumentRow>(`
         SELECT d.student_id, d.title, d.file_name, d.document_type, d.status, d.created_at
         FROM documents d
         INNER JOIN students s ON s.id = d.student_id
-        WHERE s.department_id = @departmentId OR s.branch = @departmentCode
+        WHERE (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
       `),
       params().query<VerificationRow>(`
         SELECT v.student_id, v.skill, v.decision, v.created_at
         FROM verifications v
         INNER JOIN students s ON s.id = v.student_id
-        WHERE s.department_id = @departmentId OR s.branch = @departmentCode
+        WHERE (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
         ORDER BY v.created_at DESC
       `),
     ])

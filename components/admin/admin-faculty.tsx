@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { AlertTriangle, Pencil, Plus, Shuffle, UserMinus, UserPlus } from 'lucide-react'
+import { AlertTriangle, Pencil, Plus, UserMinus, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -10,11 +10,24 @@ import { Pill } from '@/components/faculty/bits'
 import { Field } from '@/components/student/form-bits'
 import { Confirm, SearchBox, Table, Tabs } from '@/components/admin/admin-bits'
 import { useAdmin } from '@/components/admin/admin-store'
-import { BRANCHES, FACULTY_ROLES, type AdminFaculty, type FacultyRole } from '@/lib/admin-data'
+import { SECTIONS, YEARS, type AdminFaculty } from '@/lib/admin-data'
 import { branchName } from '@/lib/branches'
+import { MultiSelectDropdown } from '@/components/shared/multi-select-dropdown'
+import { parseFacultyGroup } from '@/lib/faculty-groups'
 
 const TABS = ['Directory', 'Workload'] as const
 const total = (f: AdminFaculty) => f.pending.verifications + f.pending.requests + f.pending.reviews
+
+function groupSelectionsFor(groups: string[], branch: string) {
+  const parsed = groups.flatMap((group) => {
+    const assignment = parseFacultyGroup(group)
+    return assignment?.branch === branch ? [assignment] : []
+  })
+  return {
+    years: [...new Set(parsed.map((group) => group.year))].sort((a, b) => a - b),
+    sections: [...new Set(parsed.map((group) => group.section))].sort((a, b) => a.localeCompare(b)),
+  }
+}
 
 export function FacultyManagement() {
   const { faculty, setFaculty, log } = useAdmin()
@@ -22,14 +35,24 @@ export function FacultyManagement() {
   const [q, setQ] = useState('')
   const [editing, setEditing] = useState<AdminFaculty | 'new' | null>(null)
   const [deactivating, setDeactivating] = useState<AdminFaculty | null>(null)
-  const [reassigning, setReassigning] = useState<AdminFaculty | null>(null)
 
   const list = faculty.filter((f) => !q.trim() || `${f.name} ${f.empId} ${f.dept}`.toLowerCase().includes(q.trim().toLowerCase()))
 
-  function reactivate(f: AdminFaculty) {
-    setFaculty((l) => l.map((x) => (x.id === f.id ? { ...x, status: 'Active' } : x)))
-    log('Reactivated faculty', 'User management', f.empId, { status: 'Inactive' }, { status: 'Active' })
-    toast.success(`${f.name} reactivated`)
+  async function reactivate(f: AdminFaculty) {
+    try {
+      const response = await fetch(`/api/admin/faculty/${encodeURIComponent(f.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Active' }),
+      })
+      const result: { error?: string } = await response.json()
+      if (!response.ok) throw new Error(result.error || `Could not reactivate faculty (HTTP ${response.status}).`)
+      setFaculty((l) => l.map((x) => (x.id === f.id ? { ...x, status: 'Active' } : x)))
+      log('Reactivated faculty', 'User management', f.empId, { status: 'Inactive' }, { status: 'Active' })
+      toast.success(`${f.name} reactivated`)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not reactivate faculty.')
+    }
   }
 
   return (
@@ -39,7 +62,7 @@ export function FacultyManagement() {
         <>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <SearchBox value={q} onChange={setQ} placeholder="Search by name, ID or department" label="Search faculty" />
-            <Button onClick={() => setEditing('new')}><Plus /> Add faculty</Button>
+            <Button disabled title="Faculty accounts must be created through the registration and approval workflow"><Plus /> Add faculty</Button>
           </div>
           <Table
             empty={{ icon: <UserPlus />, title: 'No faculty found', description: 'Try a different search.' }}
@@ -64,7 +87,7 @@ export function FacultyManagement() {
           />
         </>
       ) : (
-        <Workload onReassign={setReassigning} />
+        <Workload />
       )}
 
       <FacultyForm key={editing === 'new' ? 'new' : editing?.id ?? 'none'} open={!!editing} member={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
@@ -75,16 +98,24 @@ export function FacultyManagement() {
         title={`Deactivate ${deactivating?.name}?`}
         description="They will lose access immediately. Their verification history is kept."
         confirmLabel="Deactivate"
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!deactivating) return
           const f = deactivating
-          setFaculty((l) => l.map((x) => (x.id === f.id ? { ...x, status: 'Inactive' } : x)))
-          log('Deactivated faculty', 'User management', f.empId, { status: 'Active' }, { status: 'Inactive' })
-          setDeactivating(null)
-          if (total(f) > 0) {
-            toast.warning(`${f.name} has ${total(f)} pending items`, { action: { label: 'Reassign', onClick: () => setReassigning({ ...f, status: 'Inactive' }) } })
-            setReassigning({ ...f, status: 'Inactive' })
-          } else toast.success(`${f.name} deactivated`)
+          try {
+            const response = await fetch(`/api/admin/faculty/${encodeURIComponent(f.id)}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ status: 'Inactive' }),
+            })
+            const result: { error?: string } = await response.json()
+            if (!response.ok) throw new Error(result.error || `Could not deactivate faculty (HTTP ${response.status}).`)
+            setFaculty((l) => l.map((x) => (x.id === f.id ? { ...x, status: 'Inactive' } : x)))
+            setDeactivating(null)
+            if (total(f) > 0) toast.warning(`${f.name} deactivated; ${total(f)} pending items remain in their current queues.`)
+            else toast.success(`${f.name} deactivated`)
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Could not deactivate faculty.')
+          }
         }}
       >
         {deactivating && total(deactivating) > 0 && (
@@ -95,12 +126,11 @@ export function FacultyManagement() {
         )}
       </Confirm>
 
-      <ReassignModal member={reassigning} onClose={() => setReassigning(null)} />
     </>
   )
 }
 
-function Workload({ onReassign }: { onReassign: (f: AdminFaculty) => void }) {
+function Workload() {
   const { faculty, unassignedVerificationCount } = useAdmin()
   const max = Math.max(1, ...faculty.map(total))
   const sorted = [...faculty].sort((a, b) => total(b) - total(a))
@@ -125,11 +155,11 @@ function Workload({ onReassign }: { onReassign: (f: AdminFaculty) => void }) {
                 <span className="w-8 text-right text-sm tabular-nums">{total(f)}</span>
               </div>
               <div className="sm:w-36 sm:text-right">
-                {total(f) > 0 && (f.status === 'Inactive' ? (
-                  <Button size="sm" onClick={() => onReassign(f)}><Shuffle /> Reassign pending</Button>
-                ) : (
-                  <Button size="sm" variant="ghost" onClick={() => onReassign(f)}>Reassign</Button>
-                ))}
+                {total(f) > 0 && (
+                  <Button size="sm" variant="ghost" disabled title="Task reassignment is unavailable until queue ownership is persisted.">
+                    Reassignment unavailable
+                  </Button>
+                )}
               </div>
             </li>
           ))}
@@ -140,113 +170,139 @@ function Workload({ onReassign }: { onReassign: (f: AdminFaculty) => void }) {
   )
 }
 
-function ReassignModal({ member, onClose }: { member: AdminFaculty | null; onClose: () => void }) {
-  const { faculty, setFaculty, log } = useAdmin()
-  const targets = faculty.filter((f) => f.status === 'Active' && f.id !== member?.id)
-  const suggested = [...targets].sort((a, b) => (a.dept === member?.dept ? -1 : 0) - (b.dept === member?.dept ? -1 : 0) || total(a) - total(b))[0]
-  const [to, setTo] = useState('')
-  const target = to || suggested?.id || ''
-
-  return (
-    <Modal
-      open={!!member}
-      onClose={onClose}
-      title={`Reassign ${member ? total(member) : 0} pending items`}
-      description={member ? `From ${member.name} (${member.dept})` : undefined}
-      footer={
-        <>
-          <Button variant="outline" onClick={onClose}>Later</Button>
-          <Button
-            disabled={!target}
-            onClick={() => {
-              if (!member) return
-              const t = faculty.find((f) => f.id === target)!
-              setFaculty((l) => l.map((f) => {
-                if (f.id === member.id) return { ...f, pending: { verifications: 0, requests: 0, reviews: 0 } }
-                if (f.id === t.id) return { ...f, pending: { verifications: f.pending.verifications + member.pending.verifications, requests: f.pending.requests + member.pending.requests, reviews: f.pending.reviews + member.pending.reviews } }
-                return f
-              }))
-              log('Reassigned pending items', 'User management', `${member.name} → ${t.name}`, { owner: member.name, items: String(total(member)) }, { owner: t.name })
-              toast.success(`${total(member)} items reassigned to ${t.name}`)
-              setTo('')
-              onClose()
-            }}
-          >
-            Reassign items
-          </Button>
-        </>
-      }
-    >
-      <Field label="Assign to" htmlFor="ra-to" hint="Suggested: same department with the lightest queue.">
-        <select id="ra-to" className={selectClass} value={target} onChange={(e) => setTo(e.target.value)}>
-          {targets.map((f) => <option key={f.id} value={f.id}>{f.name} · {f.dept} · {total(f)} pending</option>)}
-        </select>
-      </Field>
-    </Modal>
-  )
-}
-
 function FacultyForm({ open, member, onClose }: { open: boolean; member: AdminFaculty | null; onClose: () => void }) {
-  const { faculty, setFaculty, sections, log } = useAdmin()
+  const { faculty, setFaculty, sections, students, branches, log } = useAdmin()
   const [f, setF] = useState({ name: member?.name ?? '', empId: member?.empId ?? '', dept: member?.dept ?? 'CSE', designation: member?.designation ?? 'Assistant Professor', email: member?.email ?? '' })
-  const [roles, setRoles] = useState<FacultyRole[]>(member?.roles ?? ['Faculty Mentor'])
   const [groups, setGroups] = useState<string[]>(member?.groups ?? [])
-  const [groupBranch, setGroupBranch] = useState(member?.dept ?? 'CSE')
+  const initialGroupBranch = member?.dept ?? 'CSE'
+  const [groupBranch, setGroupBranch] = useState(initialGroupBranch)
+  const initialGroupSelections = groupSelectionsFor(member?.groups ?? [], initialGroupBranch)
+  const [groupYears, setGroupYears] = useState<number[]>(initialGroupSelections.years)
+  const [groupSections, setGroupSections] = useState<string[]>(initialGroupSelections.sections)
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const options = sections.filter((s) => s.branch === groupBranch && !s.archived).map((s) => `${s.branch} · Year ${s.year} · ${s.name}`)
+  const [saving, setSaving] = useState(false)
+  const configuredSections = sections
+    .filter((section) => section.branch === groupBranch && !section.archived)
+    .map((section) => section.name.toUpperCase())
+  const studentSections = students.flatMap((student) => {
+    const section = student.section.trim().toUpperCase()
+    if (
+      student.branch !== groupBranch
+      || !Number.isInteger(student.year)
+      || student.year < 1
+      || student.year > 4
+      || !section
+      || section.toLowerCase() === 'unassigned'
+    ) return []
+    return [section]
+  })
+  const assignedSections = groupSelectionsFor(groups, groupBranch).sections
+  const sectionNames = [...new Set([...SECTIONS, ...configuredSections, ...studentSections, ...assignedSections])]
+    .sort((a, b) => a.localeCompare(b))
+  const branchOptions = branches.filter((branch) => !branch.archived || branch.code === f.dept || branch.code === groupBranch)
+  const branchLabel = (code: string) => branches.find((branch) => branch.code === code)?.name ?? branchName(code)
 
-  function save() {
+  function changeGroupBranch(branch: string) {
+    const selections = groupSelectionsFor(groups, branch)
+    setGroupBranch(branch)
+    setGroupYears(selections.years)
+    setGroupSections(selections.sections)
+  }
+
+  function updateGroupAssignments(years: number[], sections: string[]) {
+    setGroupYears(years)
+    setGroupSections(sections)
+    const prefix = `${groupBranch} · `
+    const assignments = years.flatMap((year) =>
+      sections.map((section) => `${groupBranch} · Year ${year} · ${section}`),
+    )
+    setGroups((current) => [
+      ...current.filter((group) => !group.startsWith(prefix)),
+      ...assignments,
+    ])
+  }
+
+  async function save() {
     const e: Record<string, string> = {}
     if (f.name.trim().length < 3) e.name = 'Enter the full name.'
     if (!/^RVR\d{4}$/.test(f.empId.trim().toUpperCase())) e.empId = 'Format: RVR1234.'
     else if (faculty.some((x) => x.empId === f.empId.trim().toUpperCase() && x.id !== member?.id)) e.empId = 'Employee ID already exists.'
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) e.email = 'Enter a valid personal email address.'
-    if (!roles.length) e.roles = 'Assign at least one role.'
     setErrors(e)
     if (Object.keys(e).length) return
-    const data = { ...f, name: f.name.trim(), empId: f.empId.trim().toUpperCase(), email: f.email.trim().toLowerCase(), roles, groups }
+    if (!member) return
+    const data = { ...f, name: f.name.trim(), empId: f.empId.trim().toUpperCase(), email: f.email.trim().toLowerCase(), roles: member.roles, groups }
     if (member) {
+      if (/^\d+$/.test(member.id)) {
+        const parsedGroups = groups.map(parseFacultyGroup)
+        if (parsedGroups.some((group) => group === null)) {
+          toast.error('One or more assigned groups are invalid. Review the branch, year, and section selections.')
+          return
+        }
+        const assignments = parsedGroups.filter((group) => group !== null)
+        setSaving(true)
+        try {
+          const profileResponse = await fetch(`/api/admin/faculty/${encodeURIComponent(member.id)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: data.name,
+              email: data.email,
+              department: data.dept,
+              designation: data.designation,
+              groups: assignments,
+            }),
+          })
+          const profileResult: { error?: string } = await profileResponse.json()
+          if (!profileResponse.ok) throw new Error(profileResult.error || `Could not save faculty details (HTTP ${profileResponse.status}).`)
+        } catch (error) {
+          toast.error(error instanceof Error ? error.message : 'Could not save faculty group assignments.')
+          return
+        } finally {
+          setSaving(false)
+        }
+      }
       setFaculty((l) => l.map((x) => (x.id === member.id ? { ...x, ...data } : x)))
-      log('Edited faculty', 'User management', data.empId, { roles: member.roles.join(', '), groups: member.groups.join(', ') || 'None' }, { roles: roles.join(', '), groups: groups.join(', ') || 'None' })
+      log('Edited faculty', 'User management', data.empId, { groups: member.groups.join(', ') || 'None' }, { groups: groups.join(', ') || 'None' })
       toast.success('Faculty updated')
-    } else {
-      setFaculty((l) => [...l, { id: `f${Date.now()}`, ...data, status: 'Active', verified: 0, turnaround: 0, pending: { verifications: 0, requests: 0, reviews: 0 } }])
-      log('Added faculty', 'User management', `${data.name} · ${data.empId}`)
-      toast.success(`${data.name} added`)
     }
     onClose()
   }
 
   return (
-    <Modal open={open} onClose={onClose} size="lg" title={member ? `Edit ${member.name}` : 'Add faculty'} footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={save}>{member ? 'Save changes' : 'Add faculty'}</Button></>}>
+    <Modal open={open} onClose={onClose} size="lg" title={member ? `Edit ${member.name}` : 'Add faculty'} footer={<><Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button><Button onClick={save} disabled={!member || saving}>{saving ? 'Saving…' : member ? 'Save changes' : 'Registration required'}</Button></>}>
       <div className="flex flex-col gap-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Full name" htmlFor="ff-name" error={errors.name}><Input id="ff-name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} aria-invalid={!!errors.name || undefined} /></Field>
           <Field label="Employee ID" htmlFor="ff-emp" error={errors.empId}><Input id="ff-emp" value={f.empId} placeholder="RVR1234" onChange={(e) => setF({ ...f, empId: e.target.value })} aria-invalid={!!errors.empId || undefined} /></Field>
-          <Field label="Department" htmlFor="ff-dept"><select id="ff-dept" className={selectClass} value={f.dept} onChange={(e) => setF({ ...f, dept: e.target.value })}>{BRANCHES.map((b) => <option key={b} value={b}>{branchName(b)}</option>)}</select></Field>
+          <Field label="Department" htmlFor="ff-dept"><select id="ff-dept" className={selectClass} value={f.dept} onChange={(e) => setF({ ...f, dept: e.target.value })}>{branchOptions.map((branch) => <option key={branch.code} value={branch.code}>{branch.name}</option>)}</select></Field>
           <Field label="Designation" htmlFor="ff-des"><select id="ff-des" className={selectClass} value={f.designation} onChange={(e) => setF({ ...f, designation: e.target.value })}>{['Assistant Professor', 'Associate Professor', 'Professor', 'Head of Department'].map((d) => <option key={d}>{d}</option>)}</select></Field>
           <Field label="Personal email" htmlFor="ff-email" error={errors.email} className="sm:col-span-2"><Input id="ff-email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="you@example.com" aria-invalid={!!errors.email || undefined} /></Field>
         </div>
-        <fieldset>
-          <legend className="mb-2 text-sm font-medium">Roles</legend>
-          <div className="flex flex-wrap gap-4">
-            {FACULTY_ROLES.map((r) => (
-              <label key={r} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" className="size-4 accent-primary" checked={roles.includes(r)} onChange={(e) => setRoles((l) => (e.target.checked ? [...l, r] : l.filter((x) => x !== r)))} />{r}
-              </label>
-            ))}
-          </div>
-          {errors.roles && <p className="mt-1 text-xs text-destructive" role="alert">{errors.roles}</p>}
-        </fieldset>
+        <p className="text-xs text-muted-foreground">Faculty permissions are controlled in Roles &amp; Permissions. Accounts are created through faculty registration.</p>
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-2 text-sm font-medium">Assigned sections / year groups</legend>
-          <select aria-label="Branch for groups" className={`${selectClass} max-w-40`} value={groupBranch} onChange={(e) => setGroupBranch(e.target.value)}>{BRANCHES.map((b) => <option key={b} value={b}>{branchName(b)}</option>)}</select>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {options.map((g) => (
-              <label key={g} className="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs">
-                <input type="checkbox" className="size-3.5 accent-primary" checked={groups.includes(g)} onChange={(e) => setGroups((l) => (e.target.checked ? [...l, g] : l.filter((x) => x !== g)))} />{g.split(' · ').slice(1).join(' · ')}
-              </label>
-            ))}
+          <p className="text-xs text-muted-foreground">Select a branch, then choose years and sections separately. Each combination will be assigned.</p>
+          <select aria-label="Branch for groups" className={`${selectClass} w-full max-w-md`} value={groupBranch} onChange={(e) => changeGroupBranch(e.target.value)}>{branchOptions.map((branch) => <option key={branch.code} value={branch.code}>{branchLabel(branch.code)}</option>)}</select>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Years">
+              <MultiSelectDropdown
+                options={YEARS.map((year) => ({ value: year, label: `Year ${year}` }))}
+                value={groupYears}
+                onChange={(years) => updateGroupAssignments(years, groupSections)}
+                allLabel="All years"
+                placeholder="Select years"
+              />
+            </Field>
+            <Field label="Sections">
+              <MultiSelectDropdown
+                options={sectionNames.map((section) => ({ value: section, label: `Section ${section}` }))}
+                value={groupSections}
+                onChange={(sections) => updateGroupAssignments(groupYears, sections)}
+                allLabel="All sections"
+                placeholder="Select sections"
+              />
+            </Field>
           </div>
           {groups.length > 0 && <p className="text-xs text-muted-foreground">Selected: {groups.join(', ')}</p>}
         </fieldset>

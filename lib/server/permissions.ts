@@ -1,17 +1,13 @@
 import type { UserRole } from '@/lib/server/auth'
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSIONS, permissionAppliesToRole, type PermKey } from '@/lib/role-permissions'
 import { ApiError } from '@/lib/server/http'
 import { getPool, sql } from '@/lib/server/db'
 
-export type PermissionKey = 'verify' | 'post' | 'announce' | 'export' | 'manage'
+export type PermissionKey = PermKey
 
-const defaults: Record<UserRole, Record<PermissionKey, boolean>> = {
-  admin: { verify: true, post: true, announce: true, export: true, manage: true },
-  faculty: { verify: true, post: true, announce: true, export: true, manage: false },
-  student: { verify: false, post: false, announce: false, export: false, manage: false },
-}
-
-export async function requirePermission(role: UserRole, permission: PermissionKey) {
-  if (role === 'admin') return
+export async function hasPermission(role: UserRole, permission: PermissionKey) {
+  if (!permissionAppliesToRole(permission, role)) return false
+  if (role === 'admin') return true
   const result = await (await getPool()).request()
     .input('roleName', sql.VarChar(20), role)
     .input('permissionKey', sql.VarChar(30), permission)
@@ -20,6 +16,12 @@ export async function requirePermission(role: UserRole, permission: PermissionKe
       FROM role_permissions
       WHERE role_name = @roleName AND permission_key = @permissionKey
     `)
-  const allowed = result.recordset[0]?.is_enabled ?? defaults[role][permission]
-  if (!allowed) throw new ApiError(`Your role does not have permission to ${permission}.`, 403)
+  return result.recordset[0]?.is_enabled ?? DEFAULT_ROLE_PERMISSIONS[role][permission]
+}
+
+export async function requirePermission(role: UserRole, permission: PermissionKey) {
+  if (!(await hasPermission(role, permission))) {
+    const label = PERMISSIONS.find((item) => item.key === permission)?.label.toLowerCase() ?? permission
+    throw new ApiError(`Your role does not have permission to ${label}.`, 403)
+  }
 }

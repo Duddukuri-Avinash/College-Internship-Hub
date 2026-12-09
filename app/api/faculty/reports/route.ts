@@ -4,6 +4,7 @@ import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse } from '@/lib/server/http'
 import { requirePermission } from '@/lib/server/permissions'
+import { FACULTY_GROUP_SCOPE_SQL } from '@/lib/faculty-groups'
 
 type StudentRow = {
   id: number
@@ -61,6 +62,7 @@ export async function GET(request: NextRequest) {
     const params = () => pool.request()
       .input('departmentId', sql.Int, user.department_id)
       .input('departmentCode', sql.VarChar(20), user.department_code)
+      .input('facultyId', sql.Int, user.faculty_id)
 
     const [studentsResult, applicationsResult, documentsResult] = await Promise.all([
       params().query<StudentRow>(`
@@ -69,6 +71,7 @@ export async function GET(request: NextRequest) {
         INNER JOIN users u ON u.id = s.user_id
         WHERE u.is_active = 1
           AND (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
       `),
       params().query<ApplicationRow>(`
         SELECT s.id AS student_id, s.section, i.company, a.created_at,
@@ -76,7 +79,8 @@ export async function GET(request: NextRequest) {
         FROM internship_applications a
         INNER JOIN students s ON s.id = a.student_id
         INNER JOIN internships i ON i.id = a.internship_id
-        WHERE s.department_id = @departmentId OR s.branch = @departmentCode
+        WHERE (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
       `),
       params().query<DocumentRow>(`
         SELECT d.student_id, s.section, d.status, d.created_at
@@ -84,6 +88,7 @@ export async function GET(request: NextRequest) {
         INNER JOIN students s ON s.id = d.student_id
         WHERE d.document_type IN ('offer_letter', 'certificate', 'other')
           AND (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
       `),
     ])
 

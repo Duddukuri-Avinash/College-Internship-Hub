@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse } from '@/lib/server/http'
+import { FACULTY_GROUP_SCOPE_SQL } from '@/lib/faculty-groups'
 import { readUpload } from '@/lib/server/uploads'
 
 type DocumentRow = {
@@ -27,12 +28,14 @@ export async function GET(request: NextRequest, context: { params: Promise<{ doc
       .input('documentId', sql.Int, documentId)
       .input('departmentId', sql.Int, user.department_id)
       .input('departmentCode', sql.VarChar(20), user.department_code)
+      .input('facultyId', sql.Int, user.faculty_id)
       .query<DocumentRow>(`
         SELECT d.file_name, d.storage_key, d.mime_type
         FROM documents d
         INNER JOIN students s ON s.id = d.student_id
         WHERE d.id = @documentId AND d.document_type <> 'resume'
           AND (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
       `)
     const document = result.recordset[0]
     if (!document?.storage_key) throw new ApiError('Document not found.', 404)

@@ -7,6 +7,7 @@ import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { apiErrorResponse, ApiError } from '@/lib/server/http'
 import { notify } from '@/lib/server/notifications'
+import { FACULTY_GROUP_SCOPE_SQL } from '@/lib/faculty-groups'
 
 const reminderSchema = z.object({
   studentIds: z.array(z.coerce.number().int().positive()).min(1).max(100),
@@ -33,6 +34,7 @@ export async function POST(request: NextRequest) {
     const recipients = await requestStudent
       .input('departmentId', sql.Int, user.department_id)
       .input('departmentCode', sql.VarChar(20), user.department_code)
+      .input('facultyId', sql.Int, user.faculty_id)
       .query<{ id: number }>(`
         SELECT DISTINCT u.id
         FROM students s
@@ -41,6 +43,7 @@ export async function POST(request: NextRequest) {
           AND s.is_active = 1
           AND s.id IN (${placeholders})
           AND (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
       `)
     const userIds = recipients.recordset.map((recipient) => recipient.id)
     if (!userIds.length) {

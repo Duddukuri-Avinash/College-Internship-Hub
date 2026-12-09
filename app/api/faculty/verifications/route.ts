@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse } from '@/lib/server/http'
+import { FACULTY_GROUP_SCOPE_SQL } from '@/lib/faculty-groups'
 
 type VerificationDocument = {
   id: number
@@ -59,6 +60,7 @@ export async function GET(request: NextRequest) {
       .request()
       .input('departmentId', sql.Int, user.department_id)
       .input('departmentCode', sql.VarChar(20), user.department_code)
+      .input('facultyId', sql.Int, user.faculty_id)
       .query<VerificationDocument>(`
         SELECT d.id, d.document_type, d.mime_type, u.first_name, u.last_name, s.roll_number, s.branch,
                d.title, d.file_name, i.company AS internship_company, i.role AS internship_role,
@@ -74,6 +76,7 @@ export async function GET(request: NextRequest) {
         LEFT JOIN internships i ON i.id = d.internship_id
         WHERE d.document_type IN ('offer_letter', 'certificate', 'other')
           AND (s.department_id = @departmentId OR s.branch = @departmentCode)
+          AND ${FACULTY_GROUP_SCOPE_SQL}
         ORDER BY d.created_at DESC
       `)
     return NextResponse.json({

@@ -2,18 +2,44 @@ import { lookup } from 'node:dns/promises'
 import { request as httpRequest } from 'node:http'
 import { isIP } from 'node:net'
 import { request as httpsRequest } from 'node:https'
+import { createCanvas } from '@napi-rs/canvas'
+import Tesseract from 'tesseract.js'
 
 import { ApiError } from '@/lib/server/http'
 import type { Mode } from '@/lib/data'
-import type { InternshipLinkPreview } from '@/lib/internship-link-preview-types'
+import type {
+  InternshipLinkPreview,
+  InternshipLinkPreviewResponse,
+} from '@/lib/internship-link-preview-types'
 
 const MAX_PAGE_BYTES = 2_000_000
+const MAX_IMAGE_BYTES = 2_000_000
+const MAX_PDF_BYTES = 5_000_000
+const MAX_IMAGE_COUNT = 2
+const MAX_PDF_PAGES = 3
+const MAX_PDF_RENDER_PIXELS = 4_000_000
 const MAX_REDIRECTS = 3
 const REQUEST_TIMEOUT_MS = 8_000
-const TOTAL_TIMEOUT_MS = 20_000
+const TOTAL_TIMEOUT_MS = 30_000
+export const MAX_POSTER_UPLOAD_BYTES = MAX_PDF_BYTES
 
 type IpAddress = { address: string; family: number }
 type JobPosting = Record<string, unknown>
+
+let ocrWorkerPromise: ReturnType<typeof Tesseract.createWorker> | undefined
+
+function getOcrWorker() {
+  if (!ocrWorkerPromise) {
+    ocrWorkerPromise = Tesseract.createWorker('eng', 1, {
+      langPath: 'https://tessdata.projectnaptha.com/4.0.0',
+      gzip: true,
+    }).catch((error: unknown) => {
+      ocrWorkerPromise = undefined
+      throw error
+    })
+  }
+  return ocrWorkerPromise
+}
 
 function isPublicIpv4(address: string) {
   const parts = address.split('.').map(Number)
@@ -90,7 +116,14 @@ function validatePageUrl(value: URL) {
   value.hash = ''
 }
 
-function requestPage(url: URL, address: IpAddress, timeout: number) {
+function requestResource(
+  url: URL,
+  address: IpAddress,
+  timeout: number,
+  maxBytes: number | ((contentType: string) => number),
+  accept: string,
+  allowedContentType: RegExp,
+) {
   return new Promise<{ status: number; location?: string; contentType?: string; body: Buffer }>((resolve, reject) => {
     const requester = url.protocol === 'https:' ? httpsRequest : httpRequest
     const request = requester({
@@ -100,7 +133,7 @@ function requestPage(url: URL, address: IpAddress, timeout: number) {
       path: `${url.pathname}${url.search}`,
       headers: {
         host: url.host,
-        accept: 'text/html,application/xhtml+xml',
+        accept,
         'accept-encoding': 'identity',
         'user-agent': 'InternHub Internship Preview/1.0',
       },
@@ -125,15 +158,16 @@ function requestPage(url: URL, address: IpAddress, timeout: number) {
         reject(new ApiError('The linked page could not be read. You can enter the details manually.', 422))
         return
       }
-      if (typeof contentType !== 'string' || !/^text\/html\b|^application\/xhtml\+xml\b/i.test(contentType)) {
+      if (typeof contentType !== 'string' || !allowedContentType.test(contentType)) {
         response.resume()
         reject(new ApiError('This link does not contain a readable internship webpage.', 422))
         return
       }
+      const byteLimit = typeof maxBytes === 'number' ? maxBytes : maxBytes(contentType)
       const contentLength = Number(response.headers['content-length'])
-      if (Number.isFinite(contentLength) && contentLength > MAX_PAGE_BYTES) {
+      if (Number.isFinite(contentLength) && contentLength > byteLimit) {
         response.resume()
-        reject(new ApiError('The linked webpage is too large to preview.', 422))
+        reject(new ApiError('The linked content is too large to preview.', 422))
         return
       }
       const chunks: Buffer[] = []
@@ -141,9 +175,9 @@ function requestPage(url: URL, address: IpAddress, timeout: number) {
       response.on('data', (chunk: Buffer | string) => {
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
         totalBytes += buffer.length
-        if (totalBytes > MAX_PAGE_BYTES) {
+        if (totalBytes > byteLimit) {
           response.destroy()
-          reject(new ApiError('The linked webpage is too large to preview.', 422))
+          reject(new ApiError('The linked content is too large to preview.', 422))
           return
         }
         chunks.push(buffer)
@@ -163,7 +197,38 @@ function requestPage(url: URL, address: IpAddress, timeout: number) {
   })
 }
 
-async function fetchPage(url: URL, deadline: number, redirects = 0): Promise<string> {
+function requestPage(url: URL, address: IpAddress, timeout: number) {
+  return requestResource(
+    url,
+    address,
+    timeout,
+    (contentType) => (
+      /^application\/pdf\b/i.test(contentType) ? MAX_PDF_BYTES
+        : /^image\//i.test(contentType) ? MAX_IMAGE_BYTES
+          : MAX_PAGE_BYTES
+    ),
+    'text/html,application/xhtml+xml,application/pdf,image/png,image/jpeg,image/webp,image/bmp,image/tiff',
+    /^(?:text\/html\b|application\/xhtml\+xml\b|application\/pdf\b|image\/(?:png|jpeg|webp|bmp|tiff)\b)/i,
+  )
+}
+
+function requestImage(url: URL, address: IpAddress, timeout: number) {
+  return requestResource(
+    url,
+    address,
+    timeout,
+    MAX_IMAGE_BYTES,
+    'image/png,image/jpeg,image/webp,image/bmp,image/tiff',
+    /^image\/(?:png|jpeg|webp|bmp|tiff)\b/i,
+  )
+}
+
+async function fetchResource(
+  url: URL,
+  deadline: number,
+  request: (url: URL, address: IpAddress, timeout: number) => ReturnType<typeof requestResource>,
+  redirects = 0,
+) {
   validatePageUrl(url)
   if (redirects > MAX_REDIRECTS) {
     throw new ApiError('The internship link redirects too many times.', 422)
@@ -178,12 +243,16 @@ async function fetchPage(url: URL, deadline: number, redirects = 0): Promise<str
     if (error instanceof ApiError) throw error
     throw new ApiError('The internship website could not be reached.', 422)
   }
-  const result = await requestPage(url, address, Math.min(REQUEST_TIMEOUT_MS, remaining))
+  const result = await request(url, address, Math.min(REQUEST_TIMEOUT_MS, remaining))
   if ([301, 302, 303, 307, 308].includes(result.status)) {
     if (!result.location) throw new ApiError('The internship link has an invalid redirect.', 422)
-    return fetchPage(new URL(result.location, url), deadline, redirects + 1)
+    return fetchResource(new URL(result.location, url), deadline, request, redirects + 1)
   }
-  return result.body.toString('utf8')
+  return result
+}
+
+async function fetchPostingContent(url: URL, deadline: number) {
+  return fetchResource(url, deadline, requestPage)
 }
 
 function decodeHtml(value: string) {
@@ -227,15 +296,148 @@ function metaTags(html: string) {
   const meta = new Map<string, string>()
   const withoutComments = html.replace(/<!--[\s\S]*?-->/g, ' ')
   for (const tag of withoutComments.matchAll(/<meta\b[^>]*>/gi)) {
-    const attributes = new Map<string, string>()
-    for (const attribute of tag[0].matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
-      attributes.set(attribute[1].toLowerCase(), attribute[2] ?? attribute[3] ?? attribute[4] ?? '')
-    }
+    const attributes = htmlAttributes(tag[0])
     const key = attributes.get('property') ?? attributes.get('name') ?? attributes.get('itemprop')
     const content = attributes.get('content')
     if (key && content && !meta.has(key.toLowerCase())) meta.set(key.toLowerCase(), content)
   }
   return meta
+}
+
+function htmlAttributes(tag: string) {
+  const attributes = new Map<string, string>()
+  for (const attribute of tag.matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+    attributes.set(attribute[1].toLowerCase(), attribute[2] ?? attribute[3] ?? attribute[4] ?? '')
+  }
+  return attributes
+}
+
+function imageUrls(html: string, pageUrl: URL) {
+  const meta = metaTags(html)
+  const candidates = [meta.get('og:image'), meta.get('twitter:image')]
+  for (const image of html.matchAll(/<img\b[^>]*>/gi)) {
+    const attributes = htmlAttributes(image[0])
+    const width = Number(attributes.get('width'))
+    const height = Number(attributes.get('height'))
+    if ((width > 0 && width < 100) || (height > 0 && height < 100)) continue
+    candidates.push(
+      attributes.get('data-src'),
+      attributes.get('data-original'),
+      attributes.get('src'),
+    )
+    const srcset = attributes.get('srcset')
+    if (srcset) candidates.push(srcset.split(',')[0].trim().split(/\s+/)[0])
+  }
+
+  const urls = new Set<string>()
+  for (const candidate of candidates) {
+    if (!candidate || candidate.startsWith('data:')) continue
+    try {
+      const url = new URL(candidate, pageUrl)
+      validatePageUrl(url)
+      urls.add(url.toString())
+    } catch (error) {
+      if (!(error instanceof ApiError)) continue
+    }
+    if (urls.size >= MAX_IMAGE_COUNT) break
+  }
+  return [...urls].map((value) => new URL(value))
+}
+
+async function imageText(html: string, pageUrl: URL, deadline: number) {
+  const urls = imageUrls(html, pageUrl)
+  if (!urls.length) return { text: '', warning: undefined }
+
+  const extracted: string[] = []
+  let warning: string | undefined
+  for (const url of urls) {
+    try {
+      const image = await fetchResource(url, deadline, requestImage)
+      const worker = await getOcrWorker()
+      const result = await worker.recognize(image.body)
+      if (result.data.text.trim()) extracted.push(result.data.text.trim().slice(0, 5_000))
+    } catch (error) {
+      console.error('Internship image text extraction failed:', error)
+      warning = 'Some text in the posting images could not be read. Please review and complete the fields manually.'
+    }
+  }
+  if (!extracted.length && !warning) {
+    warning = 'No readable text was found in the posting images. Please complete any missing fields manually.'
+  }
+  return { text: extracted.join('\n'), warning }
+}
+
+async function imageTextFromBuffer(image: Buffer) {
+  try {
+    const worker = await getOcrWorker()
+    const result = await worker.recognize(image)
+    const text = result.data.text.trim().slice(0, 10_000)
+    return {
+      text,
+      warning: text ? undefined : 'No readable text was found in this image. Please complete the fields manually.',
+    }
+  } catch (error) {
+    console.warn('Internship image text extraction failed:', error)
+    return {
+      text: '',
+      warning: 'The posting image could not be read. Please complete the fields manually.',
+    }
+  }
+}
+
+async function pdfText(body: Buffer, deadline: number, ocrTextPages = false) {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const loadingTask = pdfjs.getDocument({
+    data: new Uint8Array(body),
+    useSystemFonts: true,
+  })
+  const document = await loadingTask.promise
+  const extracted: string[] = []
+  let warning: string | undefined
+  try {
+    const pageCount = Math.min(document.numPages, MAX_PDF_PAGES)
+    if (document.numPages > MAX_PDF_PAGES) {
+      warning = `Only the first ${MAX_PDF_PAGES} pages of this PDF were read. Review the remaining details manually.`
+    }
+    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+      if (Date.now() >= deadline) {
+        warning = 'The PDF took too long to read. Review and complete the fields manually.'
+        break
+      }
+      const page = await document.getPage(pageNumber)
+      const content = await page.getTextContent()
+      const text = content.items
+        .map((item) => ('str' in item && typeof item.str === 'string' ? item.str : ''))
+        .join(' ')
+        .trim()
+      if (text) extracted.push(text.slice(0, 10_000))
+      if (text.length >= 40 && !ocrTextPages) continue
+
+      const viewport = page.getViewport({ scale: 1.5 })
+      const width = Math.ceil(viewport.width)
+      const height = Math.ceil(viewport.height)
+      if (width <= 0 || height <= 0 || width * height > MAX_PDF_RENDER_PIXELS) {
+        warning = 'A PDF page was too large to process as an image. Review it manually.'
+        continue
+      }
+      const canvas = createCanvas(width, height)
+      const canvasContext = canvas.getContext('2d')
+      await page.render({
+        canvas: canvas as unknown as HTMLCanvasElement,
+        canvasContext: canvasContext as unknown as CanvasRenderingContext2D,
+        viewport,
+      }).promise
+      const worker = await getOcrWorker()
+      const result = await worker.recognize(canvas.toBuffer('image/png'))
+      if (result.data.text.trim()) extracted.push(result.data.text.trim().slice(0, 10_000))
+    }
+  } finally {
+    await loadingTask.destroy()
+  }
+  if (!extracted.length && !warning) {
+    warning = 'No readable text was found in this PDF. Please complete the fields manually.'
+  }
+  return { text: extracted.join('\n').slice(0, 30_000), warning }
 }
 
 function records(value: unknown): JobPosting[] {
@@ -277,7 +479,9 @@ function escapeRegExp(value: string) {
 
 function visibleFieldValue(text: string, labels: string[]) {
   const labelPattern = new RegExp(`^(${labels.map(escapeRegExp).join('|')})\\s*:?[\\t ]*(.*)$`, 'i')
-  const lines = text.split(/\n+/).map((line) => line.trim()).filter(Boolean)
+  const lines = text.split(/\n+/)
+    .map((line) => line.trim().replace(/^[•·*\-]+\s*/, ''))
+    .filter(Boolean)
   for (let index = 0; index < lines.length; index += 1) {
     const match = lines[index].match(labelPattern)
     if (!match) continue
@@ -287,6 +491,51 @@ function visibleFieldValue(text: string, labels: string[]) {
     return next && !labelPattern.test(next) ? next.slice(0, 500) : undefined
   }
   return undefined
+}
+
+function sectionText(text: string, labels: string[], stopLabels: string[]) {
+  const headingPattern = new RegExp(`^(?:${labels.map(escapeRegExp).join('|')})\\s*:?\\s*(.*)$`, 'i')
+  const stopPattern = new RegExp(`^(?:${stopLabels.map(escapeRegExp).join('|')})\\s*:?`, 'i')
+  const lines = text.split(/\n+/).map((line) => line.trim()).filter(Boolean)
+  const normalize = (line: string) => line.replace(/^[•·*\-]+\s*/, '')
+  const start = lines.findIndex((line) => headingPattern.test(normalize(line)))
+  if (start < 0) return undefined
+  const heading = normalize(lines[start]).match(headingPattern)
+  const values = heading?.[1].trim() ? [heading[1].trim()] : []
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (stopPattern.test(normalize(lines[index]))) break
+    values.push(lines[index])
+  }
+  const result = values.join('\n').trim().slice(0, 5_000)
+  return result || undefined
+}
+
+function posterTitle(text: string) {
+  const lines = text.split(/\n+/).map((line) => line.trim()).filter(Boolean)
+  return lines.find((line) => (
+    line.length <= 180
+    && /\binternship\b/i.test(line)
+    && /internship\s+program\b/i.test(line)
+    && !/^applications?\b/i.test(line)
+  )) ?? lines.find((line) => line.length <= 180 && /\binternship\b/i.test(line))
+}
+
+function companyFromPosterTitle(title?: string) {
+  if (!title) return undefined
+  return title.match(/^(.+?)\s+(?:paid\s+)?internship\s+program\b/i)?.[1]?.trim()
+}
+
+function posterDescription(text: string) {
+  const lines = text.split(/\n+/).map((line) => line.trim()).filter(Boolean)
+  const start = lines.findIndex((line) => /\bapplications?\s+(?:are\s+)?(?:now\s+)?open\b/i.test(line))
+  if (start < 0) return undefined
+  const stopPattern = /^[•·*\-]?\s*(?:Opportunity Type|Host Country|Application Deadline|Application Fee|Who Can Apply|Benefits)\s*:/i
+  const description: string[] = []
+  for (let index = start; index < lines.length; index += 1) {
+    if (stopPattern.test(lines[index])) break
+    description.push(lines[index])
+  }
+  return description.join(' ').slice(0, 10_000) || undefined
 }
 
 function modeFromText(value?: string): Mode | undefined {
@@ -349,6 +598,10 @@ function parseAmount(value: unknown) {
 }
 
 function durationFromDescription(description: string) {
+  const range = description.match(
+    /placements?\s+(?:last|run)\s+from\s+(\d+(?:\.\d+)?)\s+to\s+(\d+(?:\.\d+)?)\s*(months?|weeks?|days?|years?)/i,
+  )
+  if (range) return `${range[1]} to ${range[2]} ${range[3]}`
   return description.match(
     /(?:available\s+for\s+)?duration(?:\s+of)?\s*[:\-]?\s*(\d+(?:\.\d+)?\s*(?:months?|weeks?|days?|years?))/i,
   )?.[1]?.replace(/\s+/g, ' ').trim()
@@ -371,15 +624,24 @@ function locationMode(text: string, location?: string): Mode | undefined {
 
 function validDate(value: unknown) {
   if (typeof value !== 'string') return undefined
-  const date = new Date(value)
+  const normalized = value.replace(/,\s*(?:at\s+)?(?:midnight|noon)\b/i, '').trim()
+  const date = new Date(normalized)
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString().slice(0, 10)
 }
 
-function extractPreview(html: string): InternshipLinkPreview {
+function extractPreview(html: string, additionalText = ''): InternshipLinkPreview {
   const meta = metaTags(html)
   const job = jobPostingValues(html)
   const titleTag = html.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i)?.[1]
-  const pageText = plainText(html, 200_000, true) ?? ''
+  const extractedTitle = posterTitle(additionalText)
+  const altText = [...html.matchAll(/<img\b[^>]*>/gi)]
+    .map((image) => {
+      const attributes = htmlAttributes(image[0])
+      return attributes.get('alt') ?? attributes.get('title')
+    })
+    .filter((value): value is string => Boolean(value))
+    .join('\n')
+  const pageText = [plainText(html, 200_000, true), altText, additionalText].filter(Boolean).join('\n')
   const rawSkills = job?.skills
   const skills = Array.isArray(rawSkills)
     ? rawSkills.map((value) => plainText(value, 80)).filter((value): value is string => Boolean(value)).join(', ')
@@ -393,7 +655,7 @@ function extractPreview(html: string): InternshipLinkPreview {
   const location = plainText(
     address?.addressLocality ?? address?.addressRegion ?? address?.addressCountry ?? meta.get('location'),
     200,
-  ) ?? visibleFieldValue(pageText, ['Locations', 'Location', 'Job Location'])
+  ) ?? visibleFieldValue(pageText, ['Locations', 'Location', 'Job Location', 'Host Country'])
   const workModel = visibleFieldValue(pageText, ['Work Model', 'Work Mode', 'Workplace Type', 'Mode'])
   const mode: Mode | undefined = locationMode(pageText, location)
     ?? modeFromText(workModel)
@@ -402,34 +664,51 @@ function extractPreview(html: string): InternshipLinkPreview {
   const company = plainText(firstRecord(job?.hiringOrganization)?.name, 200)
     ?? plainText(meta.get('company') ?? meta.get('organization'), 200)
     ?? plainText(meta.get('og:site_name'), 200)
+    ?? visibleFieldValue(pageText, ['Company', 'Company Name', 'Employer', 'Organization'])
+    ?? companyFromPosterTitle(extractedTitle)
   const role = fieldValue(job ?? {}, 'title', 200)
     ?? plainText(meta.get('job-title'), 200)
+    ?? visibleFieldValue(pageText, ['Job Title', 'Internship Title', 'Position', 'Role', 'Opening'])
+    ?? extractedTitle
     ?? pageTitle(meta.get('og:title'), company)
     ?? pageTitle(meta.get('twitter:title'), company)
     ?? pageTitle(titleTag, company)
   const description = plainText(job?.description, 10_000, true)
     ?? plainText(meta.get('og:description') ?? meta.get('description') ?? meta.get('twitter:description'), 10_000)
     ?? descriptionFromPage(pageText)
+    ?? visibleFieldValue(pageText, ['About the Role', 'Responsibilities', 'What You Will Do', 'Description'])
+    ?? posterDescription(additionalText)
+  const eligibility = sectionText(
+    pageText,
+    ['Eligibility', 'Qualifications', 'Who Can Apply'],
+    ['Benefits', 'How to Apply', 'Application Process', 'Opportunity Type', 'Application Deadline', 'Application Fee'],
+  ) ?? visibleFieldValue(pageText, ['Eligibility', 'Qualifications', 'Who Can Apply'])
+  const visibleSkills = visibleFieldValue(pageText, ['Skills', 'Required Skills', 'Technologies'])
+  const visibleDeadline = visibleFieldValue(pageText, ['Application Deadline', 'Apply By', 'Last Date to Apply', 'Deadline'])
+  const searchableText = [description, pageText].filter(Boolean).join('\n')
   const duration = fieldValue(job ?? {}, 'duration', 100)
     ?? plainText(meta.get('duration'), 100)
-    ?? (description ? durationFromDescription(description) : undefined)
+    ?? visibleFieldValue(pageText, ['Duration', 'Internship Duration'])
+    ?? durationFromDescription(searchableText)
   const deadline = validDate(job?.validThrough ?? meta.get('validthrough') ?? meta.get('application-deadline'))
-  const stipend = stipendValues(job?.baseSalary, description ?? '')
+    ?? validDate(visibleDeadline)
+  const stipend = stipendValues(job?.baseSalary, searchableText)
 
   return {
     ...(company ? { company } : {}),
     ...(role ? { role } : {}),
     ...(location ? { location } : {}),
     ...(description ? { description } : {}),
-    ...(skills ? { skills } : {}),
+    ...((skills ?? visibleSkills) ? { skills: skills ?? visibleSkills } : {}),
     ...(duration ? { duration } : {}),
     ...(mode ? { mode } : {}),
     ...(deadline ? { deadline } : {}),
     ...(stipend ? stipend : {}),
+    ...(eligibility ? { eligibility } : {}),
   }
 }
 
-export async function previewInternshipLink(value: string): Promise<InternshipLinkPreview> {
+export async function previewInternshipLink(value: string): Promise<InternshipLinkPreviewResponse> {
   let url: URL
   try {
     url = new URL(value)
@@ -437,10 +716,83 @@ export async function previewInternshipLink(value: string): Promise<InternshipLi
     throw new ApiError('Enter a valid HTTP or HTTPS internship link.', 422)
   }
   validatePageUrl(url)
-  const html = await fetchPage(url, Date.now() + TOTAL_TIMEOUT_MS)
-  const preview = extractPreview(html)
-  if (!Object.values(preview).some(Boolean)) {
-    throw new ApiError('No internship details could be found on this page. You can enter them manually.', 422)
+  const hostname = url.hostname.toLowerCase()
+  if (
+    (hostname === 'linkedin.com' || hostname.endsWith('.linkedin.com'))
+    && url.pathname === '/safety/go/'
+  ) {
+    throw new ApiError(
+      "This is LinkedIn's external-link page, not the internship details. Use a public job-description URL or enter the details manually.",
+      422,
+    )
   }
-  return preview
+  const deadline = Date.now() + TOTAL_TIMEOUT_MS
+  const resource = await fetchPostingContent(url, deadline)
+  const contentType = resource.contentType?.split(';')[0].trim().toLowerCase()
+  let html = ''
+  let additionalText = ''
+  let warning: string | undefined
+  if (contentType === 'application/pdf') {
+    const pdfResult = await pdfText(resource.body, deadline)
+    additionalText = pdfResult.text
+    warning = pdfResult.warning
+  } else if (contentType?.startsWith('image/')) {
+    const imageResult = await imageTextFromBuffer(resource.body)
+    additionalText = imageResult.text
+    warning = imageResult.warning
+  } else {
+    html = resource.body.toString('utf8')
+  }
+  let preview = extractPreview(html, additionalText)
+  if (
+    (contentType?.startsWith('text/html') || contentType === 'application/xhtml+xml')
+    && (!preview.company || !preview.role || !preview.description)
+  ) {
+    const imageResult = await imageText(html, url, deadline)
+    warning = warning ?? imageResult.warning
+    if (imageResult.text) preview = extractPreview(html, imageResult.text)
+  }
+  if (!Object.values(preview).some(Boolean)) {
+    throw new ApiError(
+      warning ?? 'No internship details could be found on this page. You can enter them manually.',
+      422,
+    )
+  }
+  return { preview, ...(warning ? { warning } : {}) }
+}
+
+export async function previewInternshipFile(
+  body: Buffer,
+  contentType: string,
+): Promise<InternshipLinkPreviewResponse> {
+  if (!body.length || body.length > MAX_POSTER_UPLOAD_BYTES) {
+    throw new ApiError('Choose a poster file no larger than 5 MB.', 422)
+  }
+
+  const { text: additionalText, warning } = await extractTextFromDocument(body, contentType)
+
+  const preview = extractPreview('', additionalText)
+  if (!Object.values(preview).some(Boolean)) {
+    throw new ApiError(
+      warning ?? 'No internship details could be read from this poster. Enter the details manually.',
+      422,
+    )
+  }
+  return { preview, ...(warning ? { warning } : {}) }
+}
+
+export async function extractTextFromDocument(body: Buffer, contentType: string, ocrTextPages = false) {
+  if (!body.length || body.length > MAX_PDF_BYTES) {
+    throw new ApiError('Choose a document no larger than 5 MB.', 422)
+  }
+  if (contentType === 'application/pdf') {
+    return pdfText(body, Date.now() + TOTAL_TIMEOUT_MS, ocrTextPages)
+  }
+  if (['image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/tiff'].includes(contentType)) {
+    if (body.length > MAX_IMAGE_BYTES) {
+      throw new ApiError('Choose an image no larger than 2 MB for text extraction.', 422)
+    }
+    return imageTextFromBuffer(body)
+  }
+  throw new ApiError('Upload a PNG, JPEG, WebP, BMP, TIFF, or PDF document.', 422)
 }

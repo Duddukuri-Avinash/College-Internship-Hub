@@ -19,17 +19,21 @@ const TABS = ['General', 'Verification & SLA', 'Files & privacy', 'Notifications
 
 export function Settings() {
   const [tab, setTab] = useState<(typeof TABS)[number]>('General')
-  const { tickets } = useAdmin()
   return (
     <>
-      <Tabs tabs={TABS} value={tab} onChange={setTab} label="Settings sections" counts={{ 'Support inbox': tickets.filter((t) => t.status === 'Open').length }} />
-      {tab === 'General' && <General />}
-      {tab === 'Verification & SLA' && <Sla />}
-      {tab === 'Files & privacy' && <Privacy />}
-      {tab === 'Notifications' && <Templates />}
-      {tab === 'AI & Learning' && <AiLearning />}
-      {tab === 'Support inbox' && <Support />}
+      <Tabs tabs={TABS} value={tab} onChange={setTab} label="Settings sections" />
+      <UnavailableSettings feature={tab} />
     </>
+  )
+}
+
+function UnavailableSettings({ feature }: { feature: string }) {
+  return (
+    <Panel title={feature}>
+      <p className="text-sm text-muted-foreground">
+        These controls are disabled because their settings are not yet connected to the student, faculty, or service workflows. No changes will be reported as saved until they can take effect.
+      </p>
+    </Panel>
   )
 }
 

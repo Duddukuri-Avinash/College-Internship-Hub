@@ -6,6 +6,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { z } from 'zod'
 
 import { authenticate } from '@/lib/server/auth'
+import { getAcademicOptions } from '@/lib/server/academic-options'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse, readJson } from '@/lib/server/http'
 import { notify } from '@/lib/server/notifications'
@@ -37,10 +38,6 @@ const accountSchema = z.object({
   gender: z.string().max(20).optional(),
   address: z.string().max(1000).optional(),
   about: z.string().max(5000).optional(),
-  portfolioSemesters: z.array(z.object({
-    sem: z.number().int().min(1).max(12),
-    sgpa: z.number().min(0).max(10),
-  })).max(12).optional(),
   portfolioEducation: z.array(z.object({
     level: z.string().trim().min(1).max(120),
     institution: z.string().trim().min(1).max(200),
@@ -119,7 +116,6 @@ type StudentRow = {
   gender: string | null
   address: string | null
   about: string | null
-  portfolio_semesters: string | { sem: number; sgpa: number }[] | null
   portfolio_education: string | { level: string; institution: string; period: string; score: string }[] | null
   portfolio_projects: string | { title: string; summary: string; tech: string[]; url?: string }[] | null
   portfolio_achievements: string | string[] | null
@@ -144,13 +140,6 @@ type CertificateDocumentRow = {
   title: string
   file_name: string
   status: string
-  created_at: Date
-}
-
-type AcademicMemoRow = {
-  id: number
-  title: string
-  file_name: string
   created_at: Date
 }
 
@@ -392,7 +381,7 @@ async function getAccount(request: NextRequest) {
       SELECT s.id, s.user_id, s.roll_number, s.branch, s.year, s.section, s.cgpa, s.phone,
              s.skills, s.programming_languages, s.tools, s.certifications, s.linked_in, s.github,
              s.preferred_domain, s.preferred_mode, s.preferred_location, s.dob, s.gender, s.address,
-             s.about, s.portfolio_semesters, s.portfolio_education, s.portfolio_projects,
+             s.about, s.portfolio_education, s.portfolio_projects,
              s.portfolio_achievements,
              u.email, u.first_name, u.last_name
       FROM students s
@@ -412,7 +401,7 @@ async function getAccount(request: NextRequest) {
       ORDER BY created_at DESC
     `)
   const resume = resumeResult.recordset[0]
-  const [mentorResult, internshipResult, certificateResult, academicMemoResult] = await Promise.all([
+  const [mentorResult, internshipResult, certificateResult] = await Promise.all([
     pool.request()
       .input('studentId', sql.Int, studentId)
       .query<{ first_name: string; last_name: string; designation: string | null }>(`
@@ -442,14 +431,6 @@ async function getAccount(request: NextRequest) {
         WHERE student_id = @studentId AND document_type = 'certificate'
         ORDER BY created_at DESC
       `),
-    pool.request()
-      .input('studentId', sql.Int, studentId)
-      .query<AcademicMemoRow>(`
-        SELECT TOP (20) id, title, file_name, created_at
-        FROM documents
-        WHERE student_id = @studentId AND document_type = 'marks_memo'
-        ORDER BY created_at DESC, id DESC
-      `),
   ])
   const mentor = mentorResult.recordset[0]
   const mentorName = mentor?.first_name
@@ -462,13 +443,6 @@ async function getAccount(request: NextRequest) {
     rejected: 'Rejected',
     additional_proof_required: 'Additional Proof Required',
   } as Record<string, string>)[value?.trim().toLowerCase() ?? ''] ?? 'Pending'
-  const seenMemoSemesters = new Set<number>()
-  const academicMemos = academicMemoResult.recordset.flatMap((item) => {
-    const semester = Number(item.title.match(/^Semester (\d+) marks memo$/i)?.[1])
-    if (!Number.isInteger(semester) || semester < 1 || semester > 10 || seenMemoSemesters.has(semester)) return []
-    seenMemoSemesters.add(semester)
-    return [{ id: String(item.id), semester, title: item.title, fileName: item.file_name, createdAt: item.created_at.toISOString() }]
-  })
   return NextResponse.json({
     account: {
       fullName: `${student.first_name} ${student.last_name}`.trim(),
@@ -494,7 +468,6 @@ async function getAccount(request: NextRequest) {
       gender: student.gender ?? '',
       address: student.address ?? '',
       about: student.about ?? '',
-      portfolioSemesters: jsonObjectArray<{ sem: number; sgpa: number }>(student.portfolio_semesters, 'semester portfolio'),
       portfolioEducation: jsonObjectArray<{ level: string; institution: string; period: string; score: string }>(student.portfolio_education, 'education portfolio'),
       portfolioProjects: jsonObjectArray<{ title: string; summary: string; tech: string[]; url?: string }>(student.portfolio_projects, 'project portfolio')
         .map((project) => ({ ...project, url: project.url ?? '' })),
@@ -516,7 +489,6 @@ async function getAccount(request: NextRequest) {
         status: internshipStatus(item.status),
         createdAt: item.created_at.toISOString(),
       })),
-      academicMemos,
       resume: resume ? {
         id: String(resume.id),
         fileName: resume.file_name,
@@ -533,6 +505,25 @@ async function updateAccount(request: NextRequest) {
   const studentId = requireStudent(user)
   const input = accountSchema.parse(await readJson(request))
   const pool = await getPool()
+  const currentResult = await pool.request()
+    .input('studentId', sql.Int, studentId)
+    .query<{ branch: string; year: number; section: string | null }>(`
+      SELECT branch, year, section
+      FROM students
+      WHERE id = @studentId
+    `)
+  const current = currentResult.recordset[0]
+  if (!current) throw new ApiError('Student record not found.', 404)
+  const { branches, sections } = await getAcademicOptions()
+  const unchangedAcademicGroup = current.branch === input.branch
+    && current.year === input.year
+    && (current.section ?? '') === input.section
+  if (!unchangedAcademicGroup && !branches.some((branch) => branch.code === input.branch)) {
+    throw new ApiError('Select an active college branch.', 422)
+  }
+  if (!unchangedAcademicGroup && !sections.some((section) => section.branch === input.branch && section.year === input.year && section.name === input.section)) {
+    throw new ApiError('Select an available section for your branch and year.', 422)
+  }
   await pool
     .request()
     .input('studentId', sql.Int, studentId)
@@ -558,8 +549,6 @@ async function updateAccount(request: NextRequest) {
     .input('addressProvided', sql.Bit, input.address !== undefined)
     .input('about', sql.NVarChar(sql.MAX), input.about?.trim() || null)
     .input('aboutProvided', sql.Bit, input.about !== undefined)
-    .input('portfolioSemesters', sql.NVarChar(sql.MAX), JSON.stringify(input.portfolioSemesters ?? []))
-    .input('semestersProvided', sql.Bit, input.portfolioSemesters !== undefined)
     .input('portfolioEducation', sql.NVarChar(sql.MAX), JSON.stringify(input.portfolioEducation ?? []))
     .input('educationProvided', sql.Bit, input.portfolioEducation !== undefined)
     .input('portfolioProjects', sql.NVarChar(sql.MAX), JSON.stringify(input.portfolioProjects ?? []))
@@ -576,7 +565,6 @@ async function updateAccount(request: NextRequest) {
           gender = CASE WHEN @genderProvided = 1 THEN @gender ELSE gender END,
           address = CASE WHEN @addressProvided = 1 THEN @address ELSE address END,
           about = CASE WHEN @aboutProvided = 1 THEN @about ELSE about END,
-          portfolio_semesters = CASE WHEN @semestersProvided = 1 THEN @portfolioSemesters ELSE portfolio_semesters END,
           portfolio_education = CASE WHEN @educationProvided = 1 THEN @portfolioEducation ELSE portfolio_education END,
           portfolio_projects = CASE WHEN @projectsProvided = 1 THEN @portfolioProjects ELSE portfolio_projects END,
           portfolio_achievements = CASE WHEN @achievementsProvided = 1 THEN @portfolioAchievements ELSE portfolio_achievements END,
@@ -842,34 +830,25 @@ async function submitSelfFoundInternship(request: NextRequest) {
 async function uploadDocument(request: NextRequest, kind: string) {
   const user = await authenticate(request)
   const studentId = requireStudent(user)
-  if (!['resume', 'offer_letter', 'certificate', 'other', 'marks_memo'].includes(kind)) {
+  if (!['resume', 'offer_letter', 'certificate', 'other'].includes(kind)) {
     throw new ApiError('Unsupported document type.', 422)
   }
   const form = await request.formData()
   const file = form.get('file')
   if (!(file instanceof File)) throw new ApiError('A file is required.', 422)
 
-  const rawSemester = form.get('semester')
-  const semester = kind === 'marks_memo' && typeof rawSemester === 'string' ? Number(rawSemester) : null
-  if (kind === 'marks_memo' && (semester === null || !Number.isInteger(semester) || semester < 1 || semester > 10)) {
-    throw new ApiError('Select a valid semester for the marks memo.', 422)
-  }
-  const title = kind === 'marks_memo' ? `Semester ${semester} marks memo` : file.name
-  if (kind === 'marks_memo' && !['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    throw new ApiError('Marks memos must be a PDF, JPG, PNG, or WebP image.', 422)
-  }
-
   const maxSizeMb = Number.parseInt(process.env.MAX_UPLOAD_SIZE_MB ?? '5', 10)
   if (!Number.isSafeInteger(maxSizeMb) || maxSizeMb < 1) throw new Error('MAX_UPLOAD_SIZE_MB must be a positive integer.')
   const maxSize = maxSizeMb * 1024 * 1024
   if (file.size > maxSize) throw new ApiError('The file exceeds the upload size limit.', 413)
+  const fileContents = Buffer.from(await file.arrayBuffer())
   const safeName = path.basename((file.name || 'upload.bin').replaceAll('\\', '/')).slice(0, 255)
   const storageKey = `${user.id}/${randomUUID()}-${safeName}`
   const root = uploadRoot()
   const target = resolveUpload(storageKey)
   if (!target) throw new ApiError('Invalid upload path.', 400)
   await mkdir(path.dirname(target), { recursive: true })
-  await writeFile(target, Buffer.from(await file.arrayBuffer()), { flag: 'wx' })
+  await writeFile(target, fileContents, { flag: 'wx' })
 
   try {
     const pool = await getPool()
@@ -877,30 +856,29 @@ async function uploadDocument(request: NextRequest, kind: string) {
       .request()
       .input('studentId', sql.Int, studentId)
       .input('kind', sql.VarChar(60), kind)
-      .input('title', sql.VarChar(200), title.slice(0, 200))
+      .input('title', sql.VarChar(200), file.name.slice(0, 200))
       .input('fileName', sql.VarChar(255), safeName)
       .input('storageKey', sql.VarChar(500), storageKey)
       .input('mimeType', sql.VarChar(100), file.type || null)
       .input('fileSize', sql.Int, file.size)
-      .input('status', sql.VarChar(60), kind === 'marks_memo' ? 'uploaded' : 'pending')
+      .input('status', sql.VarChar(60), 'pending')
       .input('uploadedBy', sql.VarChar(80), String(user.id))
       .query<{ id: number }>(`
         INSERT INTO documents (student_id, document_type, title, file_name, storage_key, mime_type, file_size_bytes, status, uploaded_by, created_at)
         OUTPUT INSERTED.id
         VALUES (@studentId, @kind, @title, @fileName, @storageKey, @mimeType, @fileSize, @status, @uploadedBy, GETUTCDATE())
       `)
-    if (kind !== 'resume' && kind !== 'marks_memo') {
+    if (kind !== 'resume') {
       await notifyFacultyReviewers(pool, studentId, result.recordset[0].id, kind)
     }
     return NextResponse.json({
       document: {
         id: String(result.recordset[0].id),
-        title,
+        title: file.name,
         fileName: safeName,
         storagePath: storageKey,
         mimeType: file.type || 'application/octet-stream',
         sizeBytes: file.size,
-        ...(kind === 'marks_memo' ? { semester, createdAt: new Date().toISOString() } : {}),
       },
     })
   } catch (error) {
@@ -993,3 +971,4 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
     return apiErrorResponse(error, 'Next.js student request failed')
   }
 }
+

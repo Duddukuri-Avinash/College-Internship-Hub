@@ -4,14 +4,21 @@ import { z } from 'zod'
 import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse, readJson } from '@/lib/server/http'
+import {
+  DEFAULT_ROLE_PERMISSIONS,
+  PERMISSIONS,
+  permissionAppliesToRole,
+  type PermKey,
+  type RoleId,
+} from '@/lib/role-permissions'
 
-const permissionKeys = ['verify', 'post', 'announce', 'export', 'manage'] as const
+const permissionKeys = PERMISSIONS.map((permission): PermKey => permission.key)
 const permissionSchema = z.object({
   verify: z.boolean(),
   post: z.boolean(),
   announce: z.boolean(),
   export: z.boolean(),
-  manage: z.boolean(),
+  post_events: z.boolean(),
 })
 const updateSchema = z.object({
   roles: z.array(z.object({
@@ -20,17 +27,22 @@ const updateSchema = z.object({
   })).length(2).refine(
     (roles) => new Set(roles.map((role) => role.id)).size === roles.length,
     'Each editable role must appear exactly once.',
-  ),
+  ).superRefine((roles, context) => {
+    for (const role of roles) {
+      for (const permission of PERMISSIONS) {
+        if (!permissionAppliesToRole(permission.key, role.id) && role.perms[permission.key]) {
+          context.addIssue({
+            code: 'custom',
+            message: `${permission.label} is not available for ${role.id}.`,
+          })
+        }
+      }
+    }
+  }),
 })
 
 type UserCountRow = { role: string; user_count: number }
 type PermissionRow = { role_name: string; permission_key: string; is_enabled: boolean }
-
-const defaultPermissions = {
-  admin: { verify: true, post: true, announce: true, export: true, manage: true },
-  faculty: { verify: true, post: true, announce: true, export: true, manage: false },
-  student: { verify: false, post: false, announce: false, export: false, manage: false },
-}
 
 async function requireAdmin(request: NextRequest) {
   const user = await authenticate(request)
@@ -57,14 +69,18 @@ export async function GET(request: NextRequest) {
     const savedPermissions = new Map(
       permissionsResult.recordset.map((row) => [`${row.role_name}:${row.permission_key}`, row.is_enabled]),
     )
-    const roles = (['admin', 'faculty', 'student'] as const).map((id) => ({
+    const roles = (['admin', 'faculty', 'student'] as const).map((id: RoleId) => ({
       id,
       name: id[0].toUpperCase() + id.slice(1),
       users: Number(userCounts.get(id) ?? 0),
       locked: id === 'admin' || undefined,
       perms: Object.fromEntries(permissionKeys.map((key) => [
         key,
-        id === 'admin' ? true : savedPermissions.get(`${id}:${key}`) ?? defaultPermissions[id][key],
+        id === 'admin'
+          ? true
+          : permissionAppliesToRole(key, id)
+            ? savedPermissions.get(`${id}:${key}`) ?? DEFAULT_ROLE_PERMISSIONS[id][key]
+            : false,
       ])),
     }))
     return NextResponse.json({ roles })

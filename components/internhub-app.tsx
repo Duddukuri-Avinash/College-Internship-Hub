@@ -7,6 +7,8 @@ import { AuthFlow, type AuthScreen, type RegisteredStudent } from '@/components/
 import { type RegisteredFaculty } from '@/components/auth/faculty-auth'
 import { StudentDashboard } from '@/components/student/dashboard'
 import { Discover } from '@/components/student/discover'
+import { StudentHackathons } from '@/components/student/hackathons'
+import { StudentContestsEvents } from '@/components/student/contests-events'
 import { InternshipDetail } from '@/components/student/internship-detail'
 import { MyInternships } from '@/components/student/my-internships'
 import { Seniors, ExperienceDetail, ShareExperience } from '@/components/student/seniors'
@@ -24,6 +26,7 @@ import { AdminPortal } from '@/components/admin/admin-portal'
 import { FacultyStoreProvider } from '@/components/faculty/faculty-store'
 import { AdminStoreProvider } from '@/components/admin/admin-store'
 import { ManageOpportunities } from '@/components/faculty/manage-opportunities'
+import { FacultyHackathons } from '@/components/faculty/hackathons'
 import { FacultyStudents, FacultyStudentDetail } from '@/components/faculty/students'
 import { FacultyRequests } from '@/components/faculty/requests'
 import { FacultyReports } from '@/components/faculty/reports'
@@ -197,6 +200,8 @@ export function InternHubApp() {
           >
           {view.name === 'student-dashboard' && <StudentDashboard navigate={navigate} />}
           {view.name === 'discover' && <Discover navigate={navigate} />}
+          {view.name === 'hackathons' && <StudentHackathons />}
+          {view.name === 'student-events' && <StudentContestsEvents initialTab={view.tab} />}
           {view.name === 'internship' && <InternshipDetail id={view.id} navigate={navigate} />}
           {view.name === 'my-internships' && <MyInternships navigate={navigate} />}
           {view.name === 'seniors' && <Seniors navigate={navigate} />}
@@ -214,6 +219,7 @@ export function InternHubApp() {
           {view.name === 'verification' && <VerificationCenter />}
           {view.name === 'post-opportunity' && <PostOpportunity key={view.editId ?? 'new'} editId={view.editId} navigate={navigate} />}
           {view.name === 'faculty-opportunities' && <ManageOpportunities navigate={navigate} />}
+          {view.name === 'faculty-hackathons' && <FacultyHackathons />}
           {view.name === 'faculty-students' && <FacultyStudents key={view.quick ?? 'all'} quick={view.quick} navigate={navigate} />}
           {view.name === 'faculty-student' && <FacultyStudentDetail id={view.id} navigate={navigate} />}
           {view.name === 'faculty-requests' && <FacultyRequests />}

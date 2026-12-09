@@ -31,18 +31,10 @@ export type StudentAccount = {
   gender: string
   address: string
   about: string
-  portfolioSemesters: { sem: number; sgpa: number }[]
   portfolioEducation: { level: string; institution: string; period: string; score: string }[]
   portfolioProjects: { title: string; summary: string; tech: string[]; url: string }[]
   portfolioAchievements: string[]
   mentor: string
-  academicMemos: {
-    id: string
-    semester: number
-    title: string
-    fileName: string
-    createdAt: string
-  }[]
   certificates: {
     id: string
     title: string
@@ -100,7 +92,6 @@ type StudentAccountContextValue = {
     gender: string
     address: string
     about?: string
-    portfolioSemesters?: { sem: number; sgpa: number }[]
     portfolioEducation?: { level: string; institution: string; period: string; score: string }[]
     portfolioProjects?: { title: string; summary: string; tech: string[]; url: string }[]
     portfolioAchievements?: string[]
@@ -108,7 +99,6 @@ type StudentAccountContextValue = {
   uploadResume: (file: File) => Promise<void>
   syncResumeSkills: () => Promise<string[]>
   submitVerificationDocument: (file: File, kind: 'offer_letter' | 'certificate' | 'other') => Promise<void>
-  uploadAcademicMemo: (file: File, semester: number) => Promise<void>
   downloadResume: () => Promise<string>
 }
 
@@ -193,7 +183,6 @@ export function StudentAccountProvider({ profile, children }: { profile: AuthPro
     gender: string
     address: string
     about?: string
-    portfolioSemesters?: { sem: number; sgpa: number }[]
     portfolioEducation?: { level: string; institution: string; period: string; score: string }[]
     portfolioProjects?: { title: string; summary: string; tech: string[]; url: string }[]
     portfolioAchievements?: string[]
@@ -266,44 +255,13 @@ export function StudentAccountProvider({ profile, children }: { profile: AuthPro
     await loadAccount()
   }, [loadAccount])
 
-  const uploadAcademicMemo = useCallback(async (file: File, semester: number) => {
-    const body = new FormData()
-    body.append('file', file)
-    body.append('semester', String(semester))
-    const response = await fetch('/api/student/me/documents/marks_memo', { method: 'POST', body })
-    const result = await response.json()
-    if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to upload the marks memo.')
-    const uploaded = result.document
-    if (
-      !uploaded
-      || typeof uploaded.id !== 'string'
-      || typeof uploaded.title !== 'string'
-      || typeof uploaded.fileName !== 'string'
-      || uploaded.semester !== semester
-      || typeof uploaded.createdAt !== 'string'
-    ) {
-      throw new Error('The server returned invalid marks memo details.')
-    }
-    const memo: StudentAccount['academicMemos'][number] = {
-      id: uploaded.id,
-      semester: uploaded.semester,
-      title: uploaded.title,
-      fileName: uploaded.fileName,
-      createdAt: uploaded.createdAt,
-    }
-    setAccount((current) => current ? {
-      ...current,
-      academicMemos: [memo, ...current.academicMemos.filter((item) => item.semester !== semester)],
-    } : current)
-  }, [])
-
   const downloadResume = useCallback(async () => {
     if (!resume) throw new Error('Upload a resume first.')
     return `/api/student/documents/${resume.id}/download`
   }, [resume])
 
   return (
-    <StudentAccountContext.Provider value={{ account, resume, loading, updatePhone, updateStudentDetails, uploadResume, syncResumeSkills, submitVerificationDocument, uploadAcademicMemo, downloadResume }}>
+    <StudentAccountContext.Provider value={{ account, resume, loading, updatePhone, updateStudentDetails, uploadResume, syncResumeSkills, submitVerificationDocument, downloadResume }}>
       {children}
     </StudentAccountContext.Provider>
   )

@@ -2,13 +2,11 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { z } from 'zod'
 
 import { authenticate } from '@/lib/server/auth'
-import { branchCodes } from '@/lib/branches'
+import { getAcademicOptions } from '@/lib/server/academic-options'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse, readJson } from '@/lib/server/http'
 import { notify } from '@/lib/server/notifications'
 import { requirePermission } from '@/lib/server/permissions'
-
-const branchCodeSet = new Set<string>(branchCodes)
 
 const opportunityFields = {
   company: z.string().trim().min(1).max(200),
@@ -25,7 +23,7 @@ const opportunityFields = {
     (value) => !value || /^https?:\/\/\S+\.\S+/.test(value),
     'Enter a valid application URL.',
   ).default(''),
-  branches: z.array(z.string().trim().min(1).max(20)).max(branchCodes.length).default([]),
+  branches: z.array(z.string().trim().min(1).max(20)).max(100).default([]),
   years: z.array(z.number().int().min(1).max(4)).max(4).default([]),
   status: z.enum(['Draft', 'Active', 'Closed']),
 }
@@ -34,9 +32,6 @@ const opportunityBaseSchema = z.object(opportunityFields)
 type OpportunityInput = z.infer<typeof opportunityBaseSchema>
 
 function validateOpportunity(input: OpportunityInput, context: z.RefinementCtx) {
-  if (input.branches.some((branch) => !branchCodeSet.has(branch))) {
-    context.addIssue({ code: 'custom', path: ['branches'], message: 'Select valid branches.' })
-  }
   if (input.stipend && Number(input.stipend) > 2_147_483_647) {
     context.addIssue({ code: 'custom', path: ['stipend'], message: 'Stipend is too large.' })
   }
@@ -73,12 +68,8 @@ const updateOpportunitySchema = opportunityBaseSchema
   .extend({ id: z.string().regex(/^[1-9]\d*$/, 'Invalid opportunity id.') })
   .superRefine(validateOpportunity)
 const eligibilityQuerySchema = z.object({
-  branches: z.array(z.string()).max(branchCodes.length),
+  branches: z.array(z.string()).max(100),
   years: z.array(z.coerce.number().int().min(1).max(4)).max(4),
-}).superRefine((input, context) => {
-  if (input.branches.some((branch) => !branchCodeSet.has(branch))) {
-    context.addIssue({ code: 'custom', path: ['branches'], message: 'Select valid branches.' })
-  }
 })
 
 type EligibleStudent = { id: number }
@@ -334,6 +325,14 @@ async function requireFaculty(request: NextRequest) {
   return requireVerifiedFaculty(user)
 }
 
+async function requireActiveBranches(branchCodes: string[]) {
+  const { branches } = await getAcademicOptions()
+  const activeCodes = new Set(branches.map((branch) => branch.code))
+  if (branchCodes.some((code) => !activeCodes.has(code))) {
+    throw new ApiError('Select active college branches.', 422)
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { facultyId } = await requireFaculty(request)
@@ -347,6 +346,7 @@ export async function GET(request: NextRequest) {
       if (!criteria.success) {
         return NextResponse.json({ error: 'Check the eligibility criteria.' }, { status: 422 })
       }
+      await requireActiveBranches(criteria.data.branches)
       const eligibleUserIds = await findEligibleStudents(pool, criteria.data)
       return NextResponse.json({ eligible: eligibleUserIds.length })
     }
@@ -399,6 +399,7 @@ export async function POST(request: NextRequest) {
     const { facultyId, departmentId } = requireVerifiedFaculty(user)
     await requirePermission(user.role, 'post')
     const input = createOpportunitySchema.parse(await readJson(request))
+    await requireActiveBranches(input.branches)
     const pool = await getPool()
     const eligibleUserIds = await findEligibleStudents(pool, input)
     const result = await saveOpportunity(pool, facultyId, departmentId, input)
@@ -425,6 +426,7 @@ export async function PATCH(request: NextRequest) {
     const { facultyId, departmentId } = requireVerifiedFaculty(user)
     await requirePermission(user.role, 'post')
     const { id: rawId, ...input } = updateOpportunitySchema.parse(await readJson(request))
+    await requireActiveBranches(input.branches)
     const id = Number(rawId)
     if (!Number.isSafeInteger(id)) throw new ApiError('Opportunity not found.', 404)
 

@@ -1,20 +1,15 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { FileDown, FileText, Plus, Trash2 } from 'lucide-react'
+import { FileDown, FileText } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Bar, Panel, selectClass } from '@/components/shared'
-import { Switch, Field } from '@/components/student/form-bits'
+import { Bar, Panel } from '@/components/shared'
 import { FilterSelect, downloadFile } from '@/components/admin/admin-bits'
 import { useAdmin } from '@/components/admin/admin-store'
-import { BRANCHES } from '@/lib/admin-data'
-import { branchName } from '@/lib/branches'
 
 const RANGES: [string, string][] = [['30', 'Last 30 days'], ['sem', 'This semester'], ['ay', 'Academic year']]
-const REPORT_NAMES = ['Participation by branch', 'Participation by year', 'Participation by company', 'Participation by domain', 'Verification turnaround by faculty', 'Self-found vs college-posted', 'Top skill gaps']
-
 type ReportItem = { label: string; value: number; max?: number; note?: string }
 type AdminReportData = {
   byBranch: ReportItem[]
@@ -52,7 +47,7 @@ function BarList({ items, suffix = '', tone }: { items: { label: string; value: 
 }
 
 export function Reports() {
-  const { scheduled, setScheduled, log } = useAdmin()
+  const { log, branches } = useAdmin()
   const [range, setRange] = useState('ay')
   const [branch, setBranch] = useState('All')
   const [report, setReport] = useState<AdminReportData>(emptyReport)
@@ -111,7 +106,7 @@ export function Reports() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap gap-3">
           <FilterSelect label="Date range" value={range} onChange={setRange} options={RANGES} />
-          <FilterSelect label="Branch" value={branch} onChange={setBranch} options={['All', ...BRANCHES.map((code) => [code, branchName(code)] as [string, string])]} />
+          <FilterSelect label="Branch" value={branch} onChange={setBranch} options={['All', ...branches.map(({ code, name }) => [code, name] as [string, string])]} />
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={exportCsv}><FileDown /> Export CSV</Button>
@@ -136,45 +131,17 @@ export function Reports() {
         </Panel>
       </div>
 
-      <ScheduledReports scheduled={scheduled} setScheduled={setScheduled} />
+      <ScheduledReports />
     </>
   )
 }
 
-function ScheduledReports({ scheduled, setScheduled }: { scheduled: ReturnType<typeof useAdmin>['scheduled']; setScheduled: ReturnType<typeof useAdmin>['setScheduled'] }) {
-  const [name, setName] = useState(REPORT_NAMES[0])
-  const [freq, setFreq] = useState<'Weekly' | 'Monthly'>('Weekly')
-  const [email, setEmail] = useState('')
-  const [error, setError] = useState('')
-
-  function add(e: React.FormEvent) {
-    e.preventDefault()
-    const list = email.split(',').map((x) => x.trim()).filter(Boolean)
-    if (!list.length || list.some((x) => !/^\S+@\S+\.\S+$/.test(x))) return setError('Enter one or more valid emails, separated by commas.')
-    setScheduled((l) => [...l, { id: `sr${Date.now()}`, name, frequency: freq, recipients: list.join(', '), active: true }])
-    toast.success(`${name} scheduled ${freq.toLowerCase()}`)
-    setEmail('')
-  }
-
+function ScheduledReports() {
   return (
     <Panel title="Scheduled reports">
-      <ul className="mb-5 flex flex-col divide-y rounded-lg border">
-        {scheduled.length ? scheduled.map((s) => (
-          <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
-            <div><p className="font-medium">{s.name}</p><p className="text-xs text-muted-foreground">{s.frequency} email · {s.recipients}</p></div>
-            <div className="flex items-center gap-3">
-              <Switch checked={s.active} onChange={(v) => { setScheduled((l) => l.map((x) => (x.id === s.id ? { ...x, active: v } : x))); toast.success(v ? 'Schedule resumed' : 'Schedule paused') }} label={`${s.active ? 'Pause' : 'Resume'} ${s.name}`} />
-              <Button size="icon" variant="ghost" aria-label={`Delete ${s.name} schedule`} onClick={() => { setScheduled((l) => l.filter((x) => x.id !== s.id)); toast.success('Schedule deleted') }}><Trash2 /></Button>
-            </div>
-          </li>
-        )) : <li className="px-4 py-6 text-center text-sm text-muted-foreground">No scheduled reports yet.</li>}
-      </ul>
-      <form onSubmit={add} noValidate className="grid gap-3 sm:grid-cols-[1fr_140px_1fr_auto] sm:items-end">
-        <Field label="Report" htmlFor="sr-name"><select id="sr-name" className={selectClass} value={name} onChange={(e) => setName(e.target.value)}>{REPORT_NAMES.map((n) => <option key={n}>{n}</option>)}</select></Field>
-        <Field label="Frequency" htmlFor="sr-freq"><select id="sr-freq" className={selectClass} value={freq} onChange={(e) => setFreq(e.target.value as 'Weekly' | 'Monthly')}><option>Weekly</option><option>Monthly</option></select></Field>
-        <Field label="Email to" htmlFor="sr-email" error={error}><Input id="sr-email" type="text" value={email} placeholder="hod.cse@rvrjc.ac.in" onChange={(e) => { setEmail(e.target.value); setError('') }} aria-invalid={!!error || undefined} /></Field>
-        <Button type="submit" className={error ? 'sm:mb-5' : ''}><Plus /> Schedule</Button>
-      </form>
+      <p className="text-sm text-muted-foreground">
+        Scheduling is unavailable until a background delivery service is configured. This section cannot create or change schedules yet.
+      </p>
     </Panel>
   )
 }

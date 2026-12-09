@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { toast } from 'sonner'
 import {
   academicYearsSeed,
@@ -54,6 +54,19 @@ export type PlatformSettings = {
   aiResume: boolean
   aiRoadmap: boolean
   aiRecommendations: boolean
+}
+
+type EligibilityDefaults = { minCgpa: number; years: number[] }
+type PersistedAdminConfig = {
+  branches: Branch[]
+  sections: Section[]
+  years: AcademicYear[]
+  eligibility: EligibilityDefaults
+  settings: PlatformSettings
+}
+
+function resolveUpdate<T>(current: T, update: SetStateAction<T>): T {
+  return typeof update === 'function' ? (update as (previous: T) => T)(current) : update
 }
 
 type Store = {
@@ -112,10 +125,10 @@ export function AdminStoreProvider({ children, enabled = true }: { children: Rea
   const [faculty, setFaculty] = useState(facultySeed)
   const [unassignedVerificationCount, setUnassignedVerificationCount] = useState(0)
   const [approvals, setApprovals] = useState(approvalsSeed)
-  const [branches, setBranches] = useState(branchesSeed)
-  const [sections, setSections] = useState(sectionsSeed)
-  const [years, setYears] = useState(academicYearsSeed)
-  const [eligibility, setEligibility] = useState({ minCgpa: 6.5, years: [3, 4] })
+  const [branches, setBranchesState] = useState(branchesSeed)
+  const [sections, setSectionsState] = useState(sectionsSeed)
+  const [years, setYearsState] = useState(academicYearsSeed)
+  const [eligibility, setEligibilityState] = useState<EligibilityDefaults>({ minCgpa: 6.5, years: [3, 4] })
   const [roles, setRoles] = useState(rolesSeed)
   const [listings, setListings] = useState(listingsSeed)
   const [companies, setCompanies] = useState(companiesSeed)
@@ -126,7 +139,7 @@ export function AdminStoreProvider({ children, enabled = true }: { children: Rea
   const [templates, setTemplates] = useState(templatesSeed)
   const [tickets, setTickets] = useState(ticketsSeed)
   const [scheduled, setScheduled] = useState(scheduledReportsSeed)
-  const [settings, setSettings] = useState<PlatformSettings>({
+  const defaultSettings: PlatformSettings = {
     institution: 'R.V.R & J.C College of Engineering',
     academicYear: '',
     sla: 3,
@@ -140,7 +153,138 @@ export function AdminStoreProvider({ children, enabled = true }: { children: Rea
     aiResume: true,
     aiRoadmap: true,
     aiRecommendations: true,
+  }
+  const [settings, setSettingsState] = useState<PlatformSettings>(defaultSettings)
+  const configRef = useRef<PersistedAdminConfig>({
+    branches: branchesSeed,
+    sections: sectionsSeed,
+    years: academicYearsSeed,
+    eligibility: { minCgpa: 6.5, years: [3, 4] },
+    settings: defaultSettings,
   })
+  const confirmedConfigRef = useRef(configRef.current)
+  const configSaveSequence = useRef<Record<keyof PersistedAdminConfig, number>>({
+    branches: 0,
+    sections: 0,
+    years: 0,
+    eligibility: 0,
+    settings: 0,
+  })
+  const configSaveQueue = useRef<Record<keyof PersistedAdminConfig, Promise<void>>>({
+    branches: Promise.resolve(),
+    sections: Promise.resolve(),
+    years: Promise.resolve(),
+    eligibility: Promise.resolve(),
+    settings: Promise.resolve(),
+  })
+
+  function persistConfig<K extends keyof PersistedAdminConfig>(key: K, value: PersistedAdminConfig[K]) {
+    const sequence = ++configSaveSequence.current[key]
+    const save = configSaveQueue.current[key].catch(() => undefined).then(async () => {
+      const response = await fetch('/api/admin/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key, value }),
+      })
+      const result: { error?: string } = await response.json()
+      if (!response.ok) throw new Error(result.error || `Could not save ${key} configuration (HTTP ${response.status}).`)
+      confirmedConfigRef.current = { ...confirmedConfigRef.current, [key]: value }
+    })
+    configSaveQueue.current[key] = save
+    void save.catch((error: unknown) => {
+      if (sequence !== configSaveSequence.current[key]) return
+      toast.error(error instanceof Error ? error.message : `Could not save ${key} configuration.`)
+      const confirmed = confirmedConfigRef.current[key]
+      configRef.current = { ...configRef.current, [key]: confirmed }
+      if (key === 'branches') setBranchesState(confirmed as PersistedAdminConfig['branches'])
+      if (key === 'sections') setSectionsState(confirmed as PersistedAdminConfig['sections'])
+      if (key === 'years') setYearsState(confirmed as PersistedAdminConfig['years'])
+      if (key === 'eligibility') setEligibilityState(confirmed as PersistedAdminConfig['eligibility'])
+      if (key === 'settings') setSettingsState(confirmed as PersistedAdminConfig['settings'])
+    })
+  }
+
+  const setBranches: Set<Branch[]> = (update) => {
+    const next = resolveUpdate(configRef.current.branches, update)
+    configRef.current = { ...configRef.current, branches: next }
+    setBranchesState(next)
+    persistConfig('branches', next)
+  }
+  const setSections: Set<Section[]> = (update) => {
+    const next = resolveUpdate(configRef.current.sections, update)
+    configRef.current = { ...configRef.current, sections: next }
+    setSectionsState(next)
+    persistConfig('sections', next)
+  }
+  const setYears: Set<AcademicYear[]> = (update) => {
+    const next = resolveUpdate(configRef.current.years, update)
+    configRef.current = { ...configRef.current, years: next }
+    setYearsState(next)
+    persistConfig('years', next)
+  }
+  const setEligibility: Set<EligibilityDefaults> = (update) => {
+    const next = resolveUpdate(configRef.current.eligibility, update)
+    configRef.current = { ...configRef.current, eligibility: next }
+    setEligibilityState(next)
+    persistConfig('eligibility', next)
+  }
+  const setSettings: Set<PlatformSettings> = (update) => {
+    const next = resolveUpdate(configRef.current.settings, update)
+    configRef.current = { ...configRef.current, settings: next }
+    setSettingsState(next)
+    persistConfig('settings', next)
+  }
+
+  useEffect(() => {
+    if (!enabled) return
+    let active = true
+    void fetch('/api/admin/config', { cache: 'no-store' })
+      .then(async (response) => {
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error ?? 'Could not load admin configuration.')
+        return result as Partial<PersistedAdminConfig>
+      })
+      .then((result) => {
+        if (!active) return
+        const loaded = { ...result }
+        for (const key of Object.keys(configSaveSequence.current) as (keyof PersistedAdminConfig)[]) {
+          if (configSaveSequence.current[key] > 0) delete loaded[key]
+        }
+        configRef.current = { ...configRef.current, ...loaded }
+        confirmedConfigRef.current = { ...confirmedConfigRef.current, ...loaded }
+        if (loaded.branches) setBranchesState(loaded.branches)
+        if (loaded.sections) setSectionsState(loaded.sections)
+        if (loaded.years) setYearsState(loaded.years)
+        if (loaded.eligibility) setEligibilityState(loaded.eligibility)
+        if (loaded.settings) setSettingsState(loaded.settings)
+      })
+      .catch((error: unknown) => {
+        if (active) toast.error(error instanceof Error ? error.message : 'Could not load admin configuration.')
+      })
+    return () => {
+      active = false
+    }
+  }, [enabled])
+
+  useEffect(() => {
+    if (!enabled) return
+    let active = true
+    void fetch('/api/admin/announcements', { cache: 'no-store' })
+      .then(async (response) => {
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error ?? 'Could not load announcement history.')
+        return result as { announcements: AdminAnnouncement[] }
+      })
+      .then((result) => {
+        if (active) setAnnouncements(result.announcements)
+      })
+      .catch((error: unknown) => {
+        if (active) toast.error(error instanceof Error ? error.message : 'Could not load announcement history.')
+      })
+    return () => {
+      active = false
+    }
+  }, [enabled])
 
   useEffect(() => {
     if (!enabled) return
@@ -206,8 +350,20 @@ export function AdminStoreProvider({ children, enabled = true }: { children: Rea
     setRoles(nextRoles)
   }
 
-  const log: Store['log'] = (action, category, target, before, after) =>
-    setAudit((a) => [{ id: `l${Date.now()}${Math.random().toString(36).slice(2, 5)}`, actor: 'Admin session', action, category, target, time: nowStamp(), before, after }, ...a])
+  const log: Store['log'] = (action, category, target, before, after) => {
+    const id = `l${Date.now()}${Math.random().toString(36).slice(2, 5)}`
+    setAudit((a) => [{ id, actor: 'Admin session', action, category, target, time: nowStamp(), before, after }, ...a])
+    void fetch('/api/admin/audit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, category, target, before, after }),
+    }).then(async (response) => {
+      const result: { error?: string } = await response.json()
+      if (!response.ok) throw new Error(result.error || `Audit entry could not be saved (HTTP ${response.status}).`)
+    }).catch((error: unknown) => {
+      toast.error(error instanceof Error ? error.message : 'Audit entry could not be saved.')
+    })
+  }
 
   return (
     <Ctx.Provider

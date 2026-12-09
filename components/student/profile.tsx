@@ -64,10 +64,16 @@ function httpUrl(value: string) {
 }
 
 export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
-  const { account, loading, resume: savedResume, uploadResume, updateStudentDetails, downloadResume } = useStudentAccount()
+  const {
+    account,
+    loading,
+    resume: savedResume,
+    uploadResume,
+    updateStudentDetails,
+    downloadResume,
+  } = useStudentAccount()
   const profileCompletion = getProfileCompletion(account, savedResume)
   const readiness = getInternshipReadiness(account, savedResume)
-  const maxSgpa = 10
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [resume, setResume] = useState<{ name: string; updated: string; size?: string; url?: string }>({
     name: '',
@@ -262,32 +268,7 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
             <p className="text-pretty text-sm leading-relaxed text-muted-foreground">{account?.about || 'No profile summary provided.'}</p>
           </Panel>
 
-          <Panel title="Academic Performance" action={<span className="text-sm text-muted-foreground">CGPA <strong className="text-foreground">{account?.cgpa == null ? 'Not provided' : account.cgpa.toFixed(2)}</strong></span>}>
-            <div className="flex h-36 items-end gap-3" role="list" aria-label="Semester SGPA">
-              {(account?.portfolioSemesters ?? []).map((s) => (
-                <div key={s.sem} role="listitem" className="flex flex-1 flex-col items-center gap-1.5">
-                  <span className="text-xs font-semibold tabular-nums">{s.sgpa}</span>
-                  <div className="w-full max-w-14 rounded-t-md bg-primary/85" style={{ height: `${((s.sgpa - 6) / (maxSgpa - 6)) * 100}px` }} />
-                  <span className="text-xs text-muted-foreground">Sem {s.sem}</span>
-                </div>
-              ))}
-              {(account?.portfolioSemesters ?? []).length === 0 && <p className="w-full self-center text-center text-sm text-muted-foreground">No semester records available.</p>}
-            </div>
-            {(account?.academicMemos ?? []).length > 0 && (
-              <div className="mt-4 border-t pt-4">
-                <h3 className="mb-2 text-sm font-medium">Uploaded marks memos</h3>
-                <ul className="flex flex-col gap-2">
-                  {account?.academicMemos.map((memo) => (
-                    <li key={memo.id} className="flex items-center justify-between gap-3 text-sm">
-                      <span className="truncate">Semester {memo.semester} · {memo.fileName}</span>
-                      <a className="shrink-0 text-primary hover:underline" href={`/api/student/documents/${encodeURIComponent(memo.id)}/download`}>
-                        Download
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+          <Panel title="Education">
             <div className="mt-5 flex flex-col divide-y">
               {(account?.portfolioEducation ?? []).map((e) => (
                 <div key={e.level} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">

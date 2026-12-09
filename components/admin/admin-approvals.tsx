@@ -4,12 +4,12 @@ import { useState } from 'react'
 import { Check, CheckCircle2, Clock, MessageSquareWarning, UserCheck, X, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Modal, StatCard, selectClass } from '@/components/shared'
+import { Modal, StatCard } from '@/components/shared'
 import { Pill, fmtDate, type Tone } from '@/components/faculty/bits'
 import { Field } from '@/components/student/form-bits'
 import { ReasonModal, Table, Tabs } from '@/components/admin/admin-bits'
 import { useAdmin } from '@/components/admin/admin-store'
-import { FACULTY_ROLES, type ApprovalStatus, type FacultyApproval, type FacultyRole } from '@/lib/admin-data'
+import { type ApprovalStatus, type FacultyApproval } from '@/lib/admin-data'
 
 const tone: Record<ApprovalStatus, Tone> = { Pending: 'warning', Approved: 'success', Rejected: 'danger', 'Correction requested': 'orange' }
 const TABS = ['Pending', 'Approved', 'Rejected', 'All'] as const
@@ -23,7 +23,6 @@ export function Approvals() {
   const { approvals, setApprovals, setFaculty, log } = useAdmin()
   const [tab, setTab] = useState<Tab>('Pending')
   const [approving, setApproving] = useState<FacultyApproval | null>(null)
-  const [role, setRole] = useState<FacultyRole>('Faculty Mentor')
   const [rejecting, setRejecting] = useState<FacultyApproval | null>(null)
   const [correcting, setCorrecting] = useState<FacultyApproval | null>(null)
 
@@ -46,18 +45,38 @@ export function Approvals() {
     const a = approving
     try {
       const response = await fetch(`/api/admin/faculty/${encodeURIComponent(a.empId)}/approve`, { method: 'POST' })
-      const result = await response.json().catch(() => ({}))
+      const result: { error?: string; facultyId?: string } = await response.json()
       if (!response.ok) throw new Error(result.error ?? 'Could not approve faculty registration.')
       update(a.id, 'Approved')
       setFaculty((f) => f.some((member) => member.empId === a.empId) ? f : [
         ...f,
-        { id: `f${Date.now()}`, name: a.name, empId: a.empId, dept: a.dept, designation: a.designation, email: a.email, roles: [role], groups: [], status: 'Active', verified: 0, turnaround: 0, pending: { verifications: 0, requests: 0, reviews: 0 } },
+        { id: result.facultyId ?? a.id, name: a.name, empId: a.empId, dept: a.dept, designation: a.designation, email: a.email, roles: ['Faculty Mentor'], groups: [], status: 'Active', verified: 0, turnaround: 0, pending: { verifications: 0, requests: 0, reviews: 0 } },
       ])
-      log('Approved faculty registration', 'User management', `${a.name} · ${a.empId}`, { status: a.status }, { status: 'Approved', role })
+      log('Approved faculty registration', 'User management', `${a.name} · ${a.empId}`, { status: a.status }, { status: 'Approved' })
       toast.success(`${a.name} approved and added to Faculty`)
       setApproving(null)
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : 'Could not approve faculty registration.')
+    }
+  }
+
+  async function review(item: FacultyApproval | null, status: 'Rejected' | 'Correction requested', note: string) {
+    if (!item) return
+    try {
+      const response = await fetch(`/api/admin/faculty/${encodeURIComponent(item.empId)}/review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, note }),
+      })
+      const result: { error?: string } = await response.json()
+      if (!response.ok) throw new Error(result.error || `Could not update registration review (HTTP ${response.status}).`)
+      update(item.id, status, note)
+      log(status === 'Rejected' ? 'Rejected faculty registration' : 'Requested registration correction', 'User management', `${item.name} · ${item.empId}`, { status: item.status }, { status, note })
+      toast.success(status === 'Rejected' ? 'Registration rejected and applicant notified' : 'Correction request sent to applicant')
+      setRejecting(null)
+      setCorrecting(null)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not update registration review.')
     }
   }
 
@@ -90,7 +109,7 @@ export function Approvals() {
           </span>,
           isPending(a) ? (
             <div key="x" className="flex justify-end gap-2">
-              <Button size="sm" onClick={() => { setRole('Faculty Mentor'); setApproving(a) }}><Check /> Approve</Button>
+              <Button size="sm" onClick={() => setApproving(a)}><Check /> Approve</Button>
               <Button size="sm" variant="outline" onClick={() => setCorrecting(a)}>Request correction</Button>
               <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setRejecting(a)}><X /> Reject</Button>
             </div>
@@ -104,14 +123,10 @@ export function Approvals() {
         open={!!approving}
         onClose={() => setApproving(null)}
         title={`Approve ${approving?.name ?? ''}`}
-        description="They will be able to sign in and will appear in Manage Faculty."
+        description="This activates the faculty account. Permissions are controlled in Roles & Permissions."
         footer={<><Button variant="outline" onClick={() => setApproving(null)}>Cancel</Button><Button onClick={confirmApprove}>Approve faculty</Button></>}
       >
-        <Field label="Initial role" htmlFor="ap-role" hint="You can change roles and section assignments later.">
-          <select id="ap-role" className={selectClass} value={role} onChange={(e) => setRole(e.target.value as FacultyRole)}>
-            {FACULTY_ROLES.map((r) => <option key={r}>{r}</option>)}
-          </select>
-        </Field>
+        <p className="text-sm text-muted-foreground">The faculty member’s department comes from their registration. You can update it in Manage Faculty.</p>
       </Modal>
 
       <ReasonModal
@@ -124,10 +139,7 @@ export function Approvals() {
         destructive
         onConfirm={(reason) => {
           if (!rejecting) return
-          update(rejecting.id, 'Rejected', reason)
-          log('Rejected faculty registration', 'User management', `${rejecting.name} · ${rejecting.empId}`, { status: rejecting.status }, { status: 'Rejected', reason })
-          toast.success('Registration rejected')
-          setRejecting(null)
+          void review(rejecting, 'Rejected', reason)
         }}
       />
       <ReasonModal
@@ -139,10 +151,7 @@ export function Approvals() {
         confirmLabel="Send request"
         onConfirm={(reason) => {
           if (!correcting) return
-          update(correcting.id, 'Correction requested', reason)
-          log('Requested registration correction', 'User management', `${correcting.name} · ${correcting.empId}`, undefined, { note: reason })
-          toast.success('Correction request sent')
-          setCorrecting(null)
+          void review(correcting, 'Correction requested', reason)
         }}
       />
     </>

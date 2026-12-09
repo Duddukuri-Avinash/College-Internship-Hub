@@ -12,7 +12,6 @@ import { Field } from '@/components/student/form-bits'
 import { Confirm, Drawer, FilterSelect, Pagination, SearchBox, Table, downloadFile } from '@/components/admin/admin-bits'
 import { useAdmin } from '@/components/admin/admin-store'
 import { BRANCHES, SECTIONS, YEARS, type AdminStudent } from '@/lib/admin-data'
-import { branchName } from '@/lib/branches'
 
 const COLUMNS = ['Roll No', 'Branch', 'Year', 'Section', 'CGPA', 'Internship', 'Profile', 'Status'] as const
 type Col = (typeof COLUMNS)[number]
@@ -21,14 +20,18 @@ const PAGE = 8
 type Form = { name: string; roll: string; branch: string; year: string; section: string; email: string; phone: string }
 const emptyForm: Form = { name: '', roll: '', branch: 'CSE', year: '3', section: 'A', email: '', phone: '' }
 
-function validate(f: Form, existing: AdminStudent[], selfId?: string) {
+function validate(f: Form, existing: AdminStudent[], selfId?: string, allowedBranches: string[] = [...BRANCHES], allowedSections: string[] = [...SECTIONS]) {
   const e: Partial<Record<keyof Form, string>> = {}
   if (f.name.trim().length < 3) e.name = 'Enter the full name.'
   if (!/^Y\d{2}[A-Z]{2}\d{3}$/.test(f.roll.trim().toUpperCase())) e.roll = 'Enter a valid college roll number.'
   else if (existing.some((s) => s.roll === f.roll.trim().toUpperCase() && s.id !== selfId)) e.roll = 'Roll number already exists.'
-  if (!(BRANCHES as readonly string[]).includes(f.branch)) e.branch = 'Unknown branch.'
+  const currentStudent = existing.find((student) => student.id === selfId)
+  if (!allowedBranches.includes(f.branch) && currentStudent?.branch !== f.branch) e.branch = 'Select an active college branch.'
   if (!['1', '2', '3', '4'].includes(f.year)) e.year = 'Year must be 1–4.'
-  if (!(SECTIONS as readonly string[]).includes(f.section.toUpperCase())) e.section = 'Section must be A, B, or C.'
+  const unchangedSection = currentStudent?.branch === f.branch
+    && currentStudent.year === Number(f.year)
+    && currentStudent.section === f.section.toUpperCase()
+  if (!allowedSections.includes(f.section.toUpperCase()) && !unchangedSection) e.section = 'Select an available section.'
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) e.email = 'Enter a valid personal email address.'
   if (!/^\d{10}$/.test(f.phone.replace(/\s/g, ''))) e.phone = 'Enter a 10-digit number.'
   return e
@@ -45,7 +48,7 @@ function toStudent(f: Form, id: string): AdminStudent {
 const internTone = { Interning: 'primary', Completed: 'success', Applied: 'warning', None: 'neutral' } as const
 
 export function StudentsManagement() {
-  const { students, setStudents, log } = useAdmin()
+  const { students, setStudents, branches, sections, log } = useAdmin()
   const [q, setQ] = useState('')
   const [branch, setBranch] = useState('All')
   const [year, setYear] = useState('All')
@@ -76,6 +79,11 @@ export function StudentsManagement() {
   const shown = filtered.slice((current - 1) * PAGE, current * PAGE)
   const reset = <T,>(fn: (v: T) => void) => (v: T) => { fn(v); setPage(1) }
   const has = (c: Col) => cols.includes(c)
+  const activeBranches = branches.filter((item) => !item.archived)
+  const branchLabels = new Map(branches.map(({ code, name }) => [code, name]))
+  const configuredSections = sections.filter((item) => !item.archived).map((item) => item.name.toUpperCase())
+  const studentSections = students.map((student) => student.section.toUpperCase()).filter(Boolean)
+  const sectionOptions = [...new Set([...configuredSections, ...studentSections, ...(sections.length ? [] : ['A', 'B', 'C', 'D'])])]
 
   const cell: Record<Col, (s: AdminStudent) => React.ReactNode> = {
     'Roll No': (s) => <span className="font-mono text-xs">{s.roll}</span>,
@@ -105,14 +113,14 @@ export function StudentsManagement() {
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button variant="outline" onClick={() => setImporting(true)}><FileUp /> Bulk import</Button>
-          <Button onClick={() => setEditing('new')}><Plus /> Add student</Button>
+          <Button variant="outline" disabled title="Student account creation and bulk import are not connected to an invitation workflow yet"><FileUp /> Bulk import</Button>
+          <Button disabled title="Student account creation is not connected to an invitation workflow yet"><Plus /> Add student</Button>
         </div>
       </div>
       <div className="flex flex-wrap gap-3">
-        <FilterSelect label="Branch" value={branch} onChange={reset(setBranch)} options={['All', ...BRANCHES.map((code) => [code, branchName(code)] as [string, string])]} />
+        <FilterSelect label="Branch" value={branch} onChange={reset(setBranch)} options={['All', ...branches.map(({ code, name }) => [code, name] as [string, string])]} />
         <FilterSelect label="Year" value={year} onChange={reset(setYear)} options={['All', ...YEARS.map((y) => [String(y), `Year ${y}`] as [string, string])]} />
-        <FilterSelect label="Section" value={section} onChange={reset(setSection)} options={['All', ...SECTIONS]} />
+        <FilterSelect label="Section" value={section} onChange={reset(setSection)} options={['All', ...sectionOptions]} />
         <FilterSelect label="Status" value={status} onChange={reset(setStatus)} options={['All', 'Active', 'Inactive']} />
         <FilterSelect label="Internship status" value={intern} onChange={reset(setIntern)} options={['All', 'Interning', 'Completed', 'Applied', ['None', 'No internship']]} />
       </div>
@@ -130,7 +138,7 @@ export function StudentsManagement() {
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuItem onClick={() => setViewing(s)}>View</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setEditing(s)}>Edit details</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setResetting(s)}>Reset password</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setResetting(s)}>Send password reset link</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem variant={s.status === 'Active' ? 'destructive' : 'default'} onClick={() => setToggling(s)}>{s.status === 'Active' ? 'Deactivate' : 'Reactivate'}</DropdownMenuItem>
             </DropdownMenuContent>
@@ -144,18 +152,25 @@ export function StudentsManagement() {
         open={!!editing}
         student={editing === 'new' ? null : editing}
         onClose={() => setEditing(null)}
-        onSave={(f) => {
-          if (editing === 'new') {
-            setStudents((l) => [toStudent(f, `s${Date.now()}`), ...l])
-            log('Added student', 'User management', `${f.name} · ${f.roll.toUpperCase()}`)
-            toast.success(`${f.name} added. Login details emailed to ${f.email}.`)
-          } else if (editing) {
-            const next = { ...editing, name: f.name.trim(), roll: f.roll.toUpperCase(), branch: f.branch, year: Number(f.year), section: f.section.toUpperCase(), email: f.email.toLowerCase(), phone: f.phone }
+        onSave={async (f) => {
+          if (!editing || editing === 'new') return
+          const payload = { ...f, name: f.name.trim(), roll: f.roll.trim().toUpperCase(), year: Number(f.year), section: f.section.trim().toUpperCase(), email: f.email.trim().toLowerCase(), phone: f.phone.trim() }
+          const next = { ...editing, ...payload }
+          try {
+            const response = await fetch(`/api/admin/students/${encodeURIComponent(editing.id)}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            })
+            const result: { error?: string } = await response.json()
+            if (!response.ok) throw new Error(result.error || `Could not save student details (HTTP ${response.status}).`)
             setStudents((l) => l.map((s) => (s.id === editing.id ? next : s)))
             log('Edited student details', 'User management', next.roll, { branch: editing.branch, year: String(editing.year), section: editing.section, email: editing.email }, { branch: next.branch, year: String(next.year), section: next.section, email: next.email })
             toast.success('Student details updated')
+            setEditing(null)
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Could not save student details.')
           }
-          setEditing(null)
         }}
       />
 
@@ -166,13 +181,24 @@ export function StudentsManagement() {
         description={toggling?.status === 'Active' ? 'They will be signed out and cannot log in. Their internship records are kept.' : 'They will be able to sign in again.'}
         confirmLabel={toggling?.status === 'Active' ? 'Deactivate' : 'Reactivate'}
         destructive={toggling?.status === 'Active'}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!toggling) return
           const next = toggling.status === 'Active' ? 'Inactive' : 'Active'
-          setStudents((l) => l.map((s) => (s.id === toggling.id ? { ...s, status: next } : s)))
-          log(next === 'Inactive' ? 'Deactivated student' : 'Reactivated student', 'User management', toggling.roll, { status: toggling.status }, { status: next })
-          toast.success(`${toggling.name} ${next === 'Inactive' ? 'deactivated' : 'reactivated'}`)
-          setToggling(null)
+          try {
+            const response = await fetch(`/api/admin/students/${encodeURIComponent(toggling.id)}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ status: next }),
+            })
+            const result: { error?: string } = await response.json()
+            if (!response.ok) throw new Error(result.error || `Could not update student status (HTTP ${response.status}).`)
+            setStudents((l) => l.map((s) => (s.id === toggling.id ? { ...s, status: next } : s)))
+            log(next === 'Inactive' ? 'Deactivated student' : 'Reactivated student', 'User management', toggling.roll, { status: toggling.status }, { status: next })
+            toast.success(`${toggling.name} ${next === 'Inactive' ? 'deactivated' : 'reactivated'}`)
+            setToggling(null)
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Could not update student status.')
+          }
         }}
       />
       <Confirm
@@ -182,11 +208,22 @@ export function StudentsManagement() {
         description={`A one-time reset link will be sent to ${resetting?.email}. Their current password stops working immediately.`}
         confirmLabel="Send reset link"
         destructive={false}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!resetting) return
-          log('Reset student password', 'User management', resetting.roll)
-          toast.success('Password reset link sent')
-          setResetting(null)
+          try {
+            const response = await fetch('/api/auth/recovery', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ identifier: resetting.roll, role: 'student' }),
+            })
+            const result: { error?: string } = await response.json()
+            if (!response.ok) throw new Error(result.error || `Could not send password reset link (HTTP ${response.status}).`)
+            log('Requested student password reset', 'User management', resetting.roll)
+            toast.success(`Password reset link sent to ${resetting.email}`)
+            setResetting(null)
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Could not send password reset link.')
+          }
         }}
       />
 
@@ -196,31 +233,47 @@ export function StudentsManagement() {
   )
 }
 
-function StudentForm({ open, student, onClose, onSave }: { open: boolean; student: AdminStudent | null; onClose: () => void; onSave: (f: Form) => void }) {
-  const { students } = useAdmin()
+function StudentForm({ open, student, onClose, onSave }: { open: boolean; student: AdminStudent | null; onClose: () => void; onSave: (f: Form) => Promise<void> }) {
+  const { students, branches, sections } = useAdmin()
   const [f, setF] = useState<Form>(student ? { name: student.name, roll: student.roll, branch: student.branch, year: String(student.year), section: student.section, email: student.email, phone: student.phone } : emptyForm)
   const [errors, setErrors] = useState<Partial<Record<keyof Form, string>>>({})
+  const [saving, setSaving] = useState(false)
   const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => { setF({ ...f, [k]: e.target.value }); setErrors({ ...errors, [k]: undefined }) }
   const inv = (k: keyof Form) => !!errors[k] || undefined
+  const branchOptions = branches.filter((branch) => !branch.archived || branch.code === student?.branch)
+  const validBranchCodes = branches.filter((branch) => !branch.archived).map((branch) => branch.code)
+  const configuredSections = sections
+    .filter((item) => !item.archived && item.branch === f.branch && item.year === Number(f.year))
+    .map((item) => item.name.toUpperCase())
+  const rosterSections = students
+    .filter((item) => item.branch === f.branch && item.year === Number(f.year))
+    .map((item) => item.section.toUpperCase())
+  const validSectionNames = [...new Set([...configuredSections, ...rosterSections, ...(sections.length ? [] : ['A', 'B', 'C', 'D'])])]
 
   return (
     <Modal
       open={open}
       onClose={onClose}
       title={student ? `Edit ${student.name}` : 'Add student'}
-      description={student ? undefined : 'The student receives a login invite at their personal email.'}
+      description={student ? undefined : 'Student account creation needs an invitation flow and is currently unavailable.'}
       size="lg"
-      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button onClick={() => { const e = validate(f, students, student?.id); setErrors(e); if (!Object.keys(e).length) onSave(f) }}>{student ? 'Save changes' : 'Add student'}</Button></>}
+      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={!student || saving} title={!student ? 'Student account creation is not connected to an invitation workflow yet' : undefined} onClick={() => {
+        const e = validate(f, students, student?.id, validBranchCodes, validSectionNames)
+        setErrors(e)
+        if (Object.keys(e).length || saving) return
+        setSaving(true)
+        void onSave(f).finally(() => setSaving(false))
+      }}>{saving ? 'Saving…' : student ? 'Save changes' : 'Account creation unavailable'}</Button></>}
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Full name" htmlFor="sf-name" error={errors.name}><Input id="sf-name" value={f.name} onChange={set('name')} aria-invalid={inv('name')} /></Field>
         <Field label="Roll No" htmlFor="sf-roll" error={errors.roll}><Input id="sf-roll" value={f.roll} onChange={set('roll')} aria-invalid={inv('roll')} /></Field>
         <Field label="Branch" htmlFor="sf-branch" error={errors.branch}>
-          <select id="sf-branch" className={selectClass} value={f.branch} onChange={set('branch')}>{BRANCHES.map((b) => <option key={b} value={b}>{branchName(b)}</option>)}</select>
+          <select id="sf-branch" className={selectClass} value={f.branch} onChange={set('branch')}>{branchOptions.map((branch) => <option key={branch.code} value={branch.code}>{branch.name}</option>)}</select>
         </Field>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Year" htmlFor="sf-year"><select id="sf-year" className={selectClass} value={f.year} onChange={set('year')}>{YEARS.map((y) => <option key={y} value={y}>{y}</option>)}</select></Field>
-          <Field label="Section" htmlFor="sf-sec"><select id="sf-sec" className={selectClass} value={f.section} onChange={set('section')}>{SECTIONS.map((s) => <option key={s}>{s}</option>)}</select></Field>
+          <Field label="Section" htmlFor="sf-sec"><select id="sf-sec" className={selectClass} value={f.section} onChange={set('section')}>{validSectionNames.map((s) => <option key={s}>{s}</option>)}</select></Field>
         </div>
         <Field label="Personal email" htmlFor="sf-email" error={errors.email}><Input id="sf-email" type="email" value={f.email} onChange={set('email')} placeholder="you@example.com" aria-invalid={inv('email')} /></Field>
         <Field label="Phone" htmlFor="sf-phone" error={errors.phone}><Input id="sf-phone" type="tel" inputMode="numeric" value={f.phone} onChange={set('phone')} placeholder="9876543210" aria-invalid={inv('phone')} /></Field>
