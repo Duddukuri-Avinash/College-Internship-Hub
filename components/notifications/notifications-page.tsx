@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { PageHeader, Panel } from '@/components/shared'
 import { useNotifications, type AppNotification } from '@/components/notifications/notification-provider'
 import type { View } from '@/components/app-shell'
+import type { StudentContestsEventsTab } from '@/lib/student-activities'
 
 const icons: Record<string, typeof Bell> = {
   announcement: Megaphone,
@@ -107,7 +108,8 @@ export function NotificationsPage({ navigate }: { navigate: (view: View) => void
         navigate({ name: 'notifications' })
       } else if (notification.link?.startsWith('/student-events')) {
         const type = new URL(notification.link, window.location.origin).searchParams.get('type')
-        navigate({ name: 'student-events', tab: type === 'event' ? 'event' : 'contest' })
+        const tab: StudentContestsEventsTab = type === 'sports' || type === 'cultural' ? type : 'contest'
+        navigate({ name: 'student-events', tab })
       } else if (notification.link) {
         const internshipMatch = notification.link.match(/^\/internships\/([1-9]\d*)$/)
         if (internshipMatch) navigate({ name: 'internship', id: internshipMatch[1] })

@@ -1,13 +1,15 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { CalendarDays, ExternalLink, Globe2, Plus, Search, Trophy, UploadCloud } from 'lucide-react'
+import { Dumbbell, ExternalLink, Globe2, Music2, Plus, Search, Trophy, UploadCloud } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Modal, PageHeader, Panel } from '@/components/shared'
 import { BranchMultiSelect } from '@/components/shared/branch-multi-select'
+import { StudentActivities } from '@/components/student/student-activities'
+import type { StudentContestsEventsTab } from '@/lib/student-activities'
 import type { StudentEventPostKind } from '@/lib/student-event-posts'
 
 type StudentEventPost = {
@@ -28,10 +30,10 @@ type StudentEventFeedResponse = {
 
 const MAX_POSTER_SIZE = 5 * 1024 * 1024
 
-export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?: StudentEventPostKind }) {
+export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?: StudentContestsEventsTab }) {
   const [posts, setPosts] = useState<StudentEventPost[]>([])
   const [canPost, setCanPost] = useState(false)
-  const [activeTab, setActiveTab] = useState<StudentEventPostKind>(initialTab)
+  const [activeTab, setActiveTab] = useState<StudentContestsEventsTab>(initialTab)
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [postOpen, setPostOpen] = useState(false)
@@ -45,9 +47,9 @@ export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?:
   async function loadPosts() {
     const response = await fetch('/api/student/events', { cache: 'no-store' })
     const result = await response.json()
-    if (!response.ok) throw new Error(result.error ?? 'Unable to load contests and events.')
+    if (!response.ok) throw new Error(result.error ?? 'Unable to load contests.')
     const feed = result as StudentEventFeedResponse
-    setPosts(feed.posts)
+    setPosts(feed.posts.filter((post) => post.type === 'contest'))
     setCanPost(feed.canPost)
   }
 
@@ -60,17 +62,17 @@ export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?:
     void fetch('/api/student/events', { cache: 'no-store' })
       .then(async (response) => {
         const result = await response.json()
-        if (!response.ok) throw new Error(result.error ?? 'Unable to load contests and events.')
+        if (!response.ok) throw new Error(result.error ?? 'Unable to load contests.')
         return result as StudentEventFeedResponse
       })
       .then((result) => {
         if (active) {
-          setPosts(result.posts)
+          setPosts(result.posts.filter((post) => post.type === 'contest'))
           setCanPost(result.canPost)
         }
       })
       .catch((error: unknown) => {
-        if (active) toast.error(error instanceof Error ? error.message : 'Unable to load contests and events.')
+        if (active) toast.error(error instanceof Error ? error.message : 'Unable to load contests.')
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -80,8 +82,8 @@ export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?:
 
   const visiblePosts = useMemo(() => {
     const query = search.trim().toLocaleLowerCase()
-    return posts.filter((post) => post.type === activeTab && (!query || post.title.toLocaleLowerCase().includes(query)))
-  }, [posts, activeTab, search])
+    return posts.filter((post) => !query || post.title.toLocaleLowerCase().includes(query))
+  }, [posts, search])
 
   function resetForm() {
     setTitle('')
@@ -122,7 +124,7 @@ export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?:
     try {
       const formData = new FormData()
       formData.set('post', JSON.stringify({
-        type: activeTab,
+        type: 'contest',
         title: title.trim(),
         registrationUrl: registrationUrl.trim() || null,
         branchCodes: selectedBranches,
@@ -134,7 +136,7 @@ export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?:
       if (!response.ok) throw new Error(result.error ?? 'Unable to post this item.')
       setPostOpen(false)
       resetForm()
-      toast.success(`${activeTab === 'contest' ? 'Contest' : 'Event'} posted successfully.`)
+      toast.success('Contest posted successfully.')
       if (!result.registrationUrl) {
         toast.warning('No registration link was detected, so this post has no Register Now button.')
       }
@@ -150,16 +152,13 @@ export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?:
     }
   }
 
+  const searchLabel = activeTab === 'contest' ? 'contests' : `${activeTab} activities`
+
   return (
     <>
       <PageHeader
-        title="Contests & Events"
-        description="Discover opportunities shared by students across the college."
-        actions={canPost ? (
-          <Button onClick={() => setPostOpen(true)}>
-            <Plus aria-hidden="true" /> Post {activeTab === 'contest' ? 'contest' : 'event'}
-          </Button>
-        ) : undefined}
+        title="Contests & Activities"
+        description="Discover contests and connect with students through sports and cultural activities."
       />
 
       <div className="relative max-w-xl">
@@ -168,14 +167,14 @@ export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?:
           type="search"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          placeholder={`Search ${activeTab === 'contest' ? 'contests' : 'events'} by title`}
-          aria-label={`Search ${activeTab === 'contest' ? 'contests' : 'events'} by title`}
+          placeholder={`Search ${searchLabel} by title`}
+          aria-label={`Search ${searchLabel} by title`}
           className="pl-9"
         />
       </div>
 
-      <div className="flex gap-2 border-b" role="tablist" aria-label="Contests and events">
-        {(['contest', 'event'] as const).map((kind) => (
+      <div className="flex gap-2 border-b" role="tablist" aria-label="Contests, sports, and cultural activities">
+        {(['contest', 'sports', 'cultural'] as const).map((kind) => (
           <button
             key={kind}
             id={`${kind}-tab`}
@@ -186,73 +185,83 @@ export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?:
             onClick={() => setActiveTab(kind)}
             className={`-mb-px inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-medium capitalize transition-colors ${activeTab === kind ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}
           >
-            {kind === 'contest' ? <Trophy className="size-4" aria-hidden="true" /> : <CalendarDays className="size-4" aria-hidden="true" />}
-            {kind === 'contest' ? 'Contests' : 'Events'}
+            {kind === 'contest'
+              ? <Trophy className="size-4" aria-hidden="true" />
+              : kind === 'sports'
+                ? <Dumbbell className="size-4" aria-hidden="true" />
+                : <Music2 className="size-4" aria-hidden="true" />}
+            {kind === 'contest' ? 'Contests' : kind === 'sports' ? 'Sports' : 'Cultural'}
           </button>
         ))}
       </div>
 
       <div id={`${activeTab}-posts`} role="tabpanel" aria-labelledby={`${activeTab}-tab`}>
-        {loading ? (
-          <p className="py-8 text-center text-sm text-muted-foreground" role="status">Loading {activeTab === 'contest' ? 'contests' : 'events'}…</p>
-        ) : visiblePosts.length ? (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {visiblePosts.map((post) => (
-              <Panel key={post.id} className="overflow-hidden p-0">
-                {post.posterUrl && (
-                  <div className="flex w-full items-center justify-center bg-muted p-2">
-                    <img
-                      src={post.posterUrl}
-                      alt={`${post.title} poster`}
-                      className="block h-auto max-h-[75vh] w-auto max-w-full object-contain"
-                    />
-                  </div>
-                )}
-                <article className="flex flex-col gap-3 p-4">
-                  <h2 className="text-lg font-semibold">{post.title}</h2>
-                  {post.registrationUrl && (
-                    <a
-                      className="inline-flex h-9 w-fit items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-                      href={post.registrationUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Register now <ExternalLink className="size-4" aria-hidden="true" />
-                    </a>
-                  )}
-                  <p className="text-xs text-muted-foreground">
-                    Posted {new Date(post.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5" aria-label="Participating branches">
-                    {post.branchCodes.map((code) => (
-                      <span key={code} className="rounded-full bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground">{code}</span>
-                    ))}
-                  </div>
-                  {post.otherCollegesCanParticipate && (
-                    <p className="flex items-center gap-2 text-sm text-primary">
-                      <Globe2 className="size-4" aria-hidden="true" /> Other colleges can participate
-                    </p>
-                  )}
-                </article>
-              </Panel>
-            ))}
-          </div>
-        ) : (
-          <Panel>
-            <div className="rounded-lg border border-dashed p-8 text-center">
-              <p className="font-medium">
-                {search.trim()
-                  ? `No ${activeTab === 'contest' ? 'contests' : 'events'} match your search`
-                  : `No ${activeTab === 'contest' ? 'contests' : 'events'} posted yet`}
-              </p>
-              {!search.trim() && <p className="mt-1 text-sm text-muted-foreground">Be the first to share one with your college.</p>}
-              {canPost && (
-                <Button className="mt-4" variant="outline" onClick={() => setPostOpen(true)}>
-                  <Plus aria-hidden="true" /> Post {activeTab === 'contest' ? 'contest' : 'event'}
-                </Button>
-              )}
+        {activeTab === 'contest' ? (
+          <section className="mb-8 space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-semibold">Contests</h2>
+                <p className="mt-1 text-sm text-muted-foreground">Discover contests shared with your college.</p>
+              </div>
+              {canPost && <Button onClick={() => setPostOpen(true)}><Plus aria-hidden="true" /> Post contest</Button>}
             </div>
-          </Panel>
+            {loading ? (
+              <p className="py-8 text-center text-sm text-muted-foreground" role="status">Loading contests…</p>
+            ) : visiblePosts.length ? (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {visiblePosts.map((post) => (
+                <Panel key={post.id} className="overflow-hidden p-0">
+                  {post.posterUrl && (
+                    <div className="flex w-full items-center justify-center bg-muted p-2">
+                      <img
+                        src={post.posterUrl}
+                        alt={`${post.title} poster`}
+                        className="block h-auto max-h-[75vh] w-auto max-w-full object-contain"
+                      />
+                    </div>
+                  )}
+                  <article className="flex flex-col gap-3 p-4">
+                    <h2 className="text-lg font-semibold">{post.title}</h2>
+                    {post.registrationUrl && (
+                      <a
+                        className="inline-flex h-9 w-fit items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                        href={post.registrationUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Register now <ExternalLink className="size-4" aria-hidden="true" />
+                      </a>
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      Posted {new Date(post.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5" aria-label="Participating branches">
+                      {post.branchCodes.map((code) => (
+                        <span key={code} className="rounded-full bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground">{code}</span>
+                      ))}
+                    </div>
+                    {post.otherCollegesCanParticipate && (
+                      <p className="flex items-center gap-2 text-sm text-primary">
+                        <Globe2 className="size-4" aria-hidden="true" /> Other colleges can participate
+                      </p>
+                    )}
+                  </article>
+                </Panel>
+              ))}
+            </div>
+            ) : (
+              <Panel>
+                <div className="rounded-lg border border-dashed p-8 text-center">
+                  <p className="font-medium">
+                    {search.trim() ? 'No contests match your search' : 'No contests posted yet'}
+                  </p>
+                  {!search.trim() && <p className="mt-1 text-sm text-muted-foreground">Be the first to share one with your college.</p>}
+                </div>
+              </Panel>
+            )}
+          </section>
+        ) : (
+          <StudentActivities category={activeTab} search={search} />
         )}
       </div>
 
@@ -263,13 +272,13 @@ export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?:
           setPostOpen(false)
           resetForm()
         }}
-        title={`Post a ${activeTab}`}
+        title="Post a contest"
         description="Add a title and poster, then choose which branches can participate."
         footer={
           <>
             <Button variant="outline" disabled={submitting} onClick={() => { setPostOpen(false); resetForm() }}>Cancel</Button>
             <Button disabled={submitting} onClick={() => { void submitPost() }}>
-              {submitting ? 'Posting…' : `Post ${activeTab}`}
+              {submitting ? 'Posting…' : 'Post contest'}
             </Button>
           </>
         }
@@ -282,7 +291,7 @@ export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?:
 
           <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 px-4 py-6 text-center hover:border-primary/50">
             <UploadCloud className="size-7 text-muted-foreground" aria-hidden="true" />
-            <span className="text-sm font-medium">{poster?.name ?? 'Upload contest or event poster'}</span>
+            <span className="text-sm font-medium">{poster?.name ?? 'Upload contest poster'}</span>
             <span className="text-xs text-muted-foreground">PNG, JPEG, or WebP · up to 5 MB</span>
             <input
               type="file"

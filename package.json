@@ -12,7 +12,8 @@
     "start": "next start",
     "test:notifications": "node --test tests/notifications-policy.test.cjs",
     "test:role-permissions": "node --test tests/role-permissions.test.cjs",
-    "test:student-event-posts": "node --test tests/student-event-posts.test.cjs"
+    "test:student-event-posts": "node --test tests/student-event-posts.test.cjs",
+    "test:student-activities": "node --test tests/student-activities.test.cjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",

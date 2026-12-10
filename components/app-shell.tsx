@@ -37,6 +37,7 @@ import { COLLEGE } from '@/lib/data'
 import { toast } from 'sonner'
 import { NotificationRow } from '@/components/notifications/notifications-page'
 import { useNotifications } from '@/components/notifications/notification-provider'
+import type { StudentContestsEventsTab } from '@/lib/student-activities'
 
 export type Role = 'student' | 'faculty' | 'admin'
 
@@ -44,7 +45,7 @@ export type View =
   | { name: 'student-dashboard' }
   | { name: 'discover' }
   | { name: 'hackathons'; tab?: 'contest' | 'event' }
-  | { name: 'student-events'; tab?: 'contest' | 'event' }
+  | { name: 'student-events'; tab?: StudentContestsEventsTab }
   | { name: 'internship'; id: string }
   | { name: 'my-internships' }
   | { name: 'seniors' }
@@ -78,7 +79,7 @@ const nav: Record<Role, NavItem[]> = {
     { label: 'Dashboard', icon: <LayoutDashboard />, view: { name: 'student-dashboard' }, match: ['student-dashboard'] },
     { label: 'Find Internships', icon: <Search />, view: { name: 'discover' }, match: ['discover', 'internship'] },
     { label: 'Hackathons', icon: <CalendarDays />, view: { name: 'hackathons' }, match: ['hackathons'] },
-    { label: 'Contests & Events', icon: <CalendarDays />, view: { name: 'student-events' }, match: ['student-events'] },
+    { label: 'Contests & Activities', icon: <CalendarDays />, view: { name: 'student-events' }, match: ['student-events'] },
     { label: 'My Internships', icon: <Briefcase />, view: { name: 'my-internships' }, match: ['my-internships'] },
     { label: 'Learn from Seniors', icon: <BookOpenCheck />, view: { name: 'seniors' }, match: ['seniors', 'experience', 'share-experience'] },
     { label: 'My Profile', icon: <UserRound />, view: { name: 'profile' }, match: ['profile', 'onboarding'] },
@@ -135,7 +136,8 @@ export function AppShell({ role, profile, view, onNavigate, onBack, canGoBack, o
       else if (link === '/notifications') onNavigate({ name: 'notifications' })
       else if (link?.startsWith('/student-events')) {
         const type = new URL(link, window.location.origin).searchParams.get('type')
-        onNavigate({ name: 'student-events', tab: type === 'event' ? 'event' : 'contest' })
+        const tab: StudentContestsEventsTab = type === 'sports' || type === 'cultural' ? type : 'contest'
+        onNavigate({ name: 'student-events', tab })
       } else if (link) {
         const internshipMatch = link.match(/^\/internships\/([1-9]\d*)$/)
         if (internshipMatch) onNavigate({ name: 'internship', id: internshipMatch[1] })
