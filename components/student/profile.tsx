@@ -132,6 +132,7 @@ export function StudentProfile({ navigate }: { navigate: (v: View) => void }) {
           dob: account.dob,
           gender: account.gender,
           address: account.address,
+          activityInterests: account.activityInterests,
         })
         toast.success(`Resume uploaded and ${detectedSkills.length} skill${detectedSkills.length === 1 ? '' : 's'} added to your profile.`)
       } else {

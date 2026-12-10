@@ -1,10 +1,35 @@
 import { ApiError } from './http'
+import { getPool, sql } from './db'
+import { normalizeStudentActivityPoster } from './student-activity-images'
 import {
-  detectStudentActivityPosterMimeType,
   MAX_STUDENT_ACTIVITY_POSTER_SIZE_BYTES,
   studentActivityPostSchema,
   type StudentActivityPostInput,
 } from '../student-activities'
+
+export async function validateStudentActivityContactSelection(
+  studentId: number,
+  shareContactPhone: boolean,
+  shareContactEmail: boolean,
+) {
+  if (!shareContactPhone && !shareContactEmail) return
+  const result = await (await getPool()).request()
+    .input('studentId', sql.Int, studentId)
+    .query<{ phone: string | null; email: string | null }>(`
+      SELECT s.phone, u.email
+      FROM students s
+      INNER JOIN users u ON u.id = s.user_id
+      WHERE s.id = @studentId
+    `)
+  const profile = result.recordset[0]
+  if (!profile) throw new ApiError('Student account details were not found.', 404)
+  if (shareContactPhone && !profile.phone?.trim()) {
+    throw new ApiError('Add a phone number to your profile before choosing to share it.', 422)
+  }
+  if (shareContactEmail && !profile.email?.trim()) {
+    throw new ApiError('Your account does not have an email address to share.', 422)
+  }
+}
 
 export async function readStudentActivityPayload(request: Request): Promise<{
   input: StudentActivityPostInput
@@ -36,7 +61,6 @@ export async function readStudentActivityPayload(request: Request): Promise<{
   }
 
   const data = Buffer.from(await file.arrayBuffer())
-  const mimeType = detectStudentActivityPosterMimeType(data)
-  if (!mimeType) throw new ApiError('Upload a valid PNG, JPEG, or WebP poster image.', 422)
-  return { input: parsed.data, poster: { data, mimeType } }
+  const poster = await normalizeStudentActivityPoster(data)
+  return { input: parsed.data, poster }
 }

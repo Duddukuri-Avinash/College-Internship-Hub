@@ -5,9 +5,11 @@ import {
   CalendarDays,
   Check,
   Dumbbell,
+  ExternalLink,
   Mail,
   MapPin,
   Music2,
+  Phone,
   Pencil,
   Plus,
   Trash2,
@@ -19,12 +21,15 @@ import { toast } from 'sonner'
 import { Modal, Panel } from '@/components/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import type { View } from '@/components/app-shell'
+import { useStudentAccount } from '@/components/student/student-account-provider'
 import {
   DEFAULT_STUDENT_ACTIVITIES,
   MAX_STUDENT_ACTIVITY_POSTER_SIZE_BYTES,
   type StudentActivityCategory,
   type StudentActivityPostType,
 } from '@/lib/student-activities'
+import { normalizeRegistrationUrl } from '@/lib/student-event-posts'
 
 type InterestedStudent = {
   name: string
@@ -40,8 +45,12 @@ type StudentActivityPost = {
   description: string
   startsAt: string
   venue: string
+  registrationUrl: string | null
   organizerName: string
-  contactEmail: string
+  contactPhone: string | null
+  contactEmail: string | null
+  shareContactPhone: boolean
+  shareContactEmail: boolean
   posterUrl: string | null
   createdAt: string
   interestedCount: number
@@ -58,6 +67,9 @@ type ActivityForm = {
   description: string
   startsAt: string
   venue: string
+  registrationUrl: string
+  shareContactPhone: boolean
+  shareContactEmail: boolean
 }
 
 const EMPTY_FORM: ActivityForm = {
@@ -68,6 +80,17 @@ const EMPTY_FORM: ActivityForm = {
   description: '',
   startsAt: '',
   venue: '',
+  registrationUrl: '',
+  shareContactPhone: false,
+  shareContactEmail: false,
+}
+
+const DEFAULT_ACTIVITY_IMAGES: Record<string, string> = {
+  'sports:cricket': '/cricket-default.webp',
+  'sports:kabaddi': '/kabaddi-default.webp',
+  'sports:volleyball': '/volleyball-default.webp',
+  'cultural:singing': '/singing-default.webp',
+  'cultural:dancing': '/dancing-default.webp',
 }
 
 function localDateTimeValue(value: string) {
@@ -85,7 +108,16 @@ function formatActivityDate(value: string) {
   })
 }
 
-export function StudentActivities({ category, search }: { category: StudentActivityCategory; search: string }) {
+export function StudentActivities({
+  category,
+  search,
+  navigate,
+}: {
+  category: StudentActivityCategory
+  search: string
+  navigate: (view: View) => void
+}) {
+  const { account, loading: accountLoading } = useStudentAccount()
   const [posts, setPosts] = useState<StudentActivityPost[]>([])
   const [loading, setLoading] = useState(true)
   const [postOpen, setPostOpen] = useState(false)
@@ -155,6 +187,9 @@ export function StudentActivities({ category, search }: { category: StudentActiv
       description: post.description,
       startsAt: localDateTimeValue(post.startsAt),
       venue: post.venue,
+      registrationUrl: post.registrationUrl ?? '',
+      shareContactPhone: post.shareContactPhone,
+      shareContactEmail: post.shareContactEmail,
     })
     setExistingPosterUrl(post.posterUrl)
     setPoster(null)
@@ -179,12 +214,18 @@ export function StudentActivities({ category, search }: { category: StudentActiv
       toast.error('Complete the activity, title, description, date, and venue.')
       return
     }
+    const registrationUrl = normalizeRegistrationUrl(form.registrationUrl)
+    if (form.registrationUrl.trim() && !registrationUrl) {
+      toast.error('Enter a valid HTTP or HTTPS registration link.')
+      return
+    }
 
     setSubmitting(true)
     try {
       const formData = new FormData()
       formData.set('post', JSON.stringify({
         ...form,
+        registrationUrl,
         startsAt: new Date(form.startsAt).toISOString(),
       }))
       if (poster) formData.set('poster', poster)
@@ -198,6 +239,9 @@ export function StudentActivities({ category, search }: { category: StudentActiv
       setPostOpen(false)
       resetForm()
       toast.success(editingId ? 'Activity updated.' : 'Activity posted.')
+      if (result.notificationError) {
+        toast.warning('The activity was saved, but matching students could not be notified.')
+      }
       try {
         await loadPosts()
       } catch (error) {
@@ -262,18 +306,39 @@ export function StudentActivities({ category, search }: { category: StudentActiv
         </Button>
       </div>
 
+      {!accountLoading
+        && account
+        && !account.activityInterests.categories.length
+        && !account.activityInterests.activityNames.length && (
+        <Panel>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-muted-foreground">Set activity interests in your profile to receive notifications for matching posts. You can still browse all activities.</p>
+            <Button variant="outline" onClick={() => navigate({ name: 'onboarding' })}>Set interests</Button>
+          </div>
+        </Panel>
+      )}
+
       {loading ? (
         <p className="py-6 text-center text-sm text-muted-foreground" role="status">Loading activities…</p>
       ) : visiblePosts.length ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {visiblePosts.map((post) => {
             const ActivityIcon = post.category === 'sports' ? Dumbbell : Music2
+            const defaultPosterUrl = DEFAULT_ACTIVITY_IMAGES[
+              `${post.category}:${post.activityName.trim().toLocaleLowerCase()}`
+            ]
             return (
               <Panel key={post.id} className="overflow-hidden p-0">
                 {post.posterUrl ? (
                   <img
                     src={post.posterUrl}
                     alt={`${post.title} activity poster`}
+                    className="block h-48 w-full bg-muted object-cover"
+                  />
+                ) : defaultPosterUrl ? (
+                  <img
+                    src={defaultPosterUrl}
+                    alt={`${post.activityName} match`}
                     className="block h-48 w-full bg-muted object-cover"
                   />
                 ) : (
@@ -301,10 +366,30 @@ export function StudentActivities({ category, search }: { category: StudentActiv
                   <div className="space-y-2 text-sm text-muted-foreground">
                     <p className="flex items-start gap-2"><CalendarDays className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{formatActivityDate(post.startsAt)}</p>
                     <p className="flex items-start gap-2"><MapPin className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{post.venue}</p>
+                    {post.registrationUrl && (
+                      <a
+                        className="flex w-fit items-center gap-2 text-primary hover:underline"
+                        href={post.registrationUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <ExternalLink className="size-4" aria-hidden="true" /> Registration link
+                      </a>
+                    )}
                     <p>Posted by {post.organizerName}</p>
-                    <a className="flex w-fit items-center gap-2 text-primary hover:underline" href={`mailto:${post.contactEmail}`}>
-                      <Mail className="size-4" aria-hidden="true" /> Email organizer
-                    </a>
+                    {post.contactEmail && (
+                      <a className="flex w-fit items-center gap-2 text-primary hover:underline" href={`mailto:${post.contactEmail}`}>
+                        <Mail className="size-4" aria-hidden="true" /> Email organizer
+                      </a>
+                    )}
+                    {post.contactPhone && (
+                      <a className="flex w-fit items-center gap-2 text-primary hover:underline" href={`tel:${post.contactPhone}`}>
+                        <Phone className="size-4" aria-hidden="true" /> Call organizer
+                      </a>
+                    )}
+                    {post.isInterested && !post.contactEmail && !post.contactPhone && (
+                      <p className="text-xs">The organizer has not shared contact details.</p>
+                    )}
                   </div>
                   <p className="flex items-center gap-2 text-sm text-muted-foreground">
                     <Users className="size-4" aria-hidden="true" />
@@ -461,10 +546,45 @@ export function StudentActivities({ category, search }: { category: StudentActiv
             </label>
           </div>
 
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Registration link (optional)
+            <Input
+              type="url"
+              value={form.registrationUrl}
+              maxLength={2048}
+              onChange={(event) => setForm((current) => ({ ...current, registrationUrl: event.target.value }))}
+              placeholder="https://example.com/register"
+            />
+            <span className="text-xs font-normal text-muted-foreground">Add an HTTP or HTTPS link if students need to register.</span>
+          </label>
+
+          <fieldset className="flex flex-col gap-3 rounded-lg border p-3">
+            <legend className="px-1 text-sm font-medium">Contact details for interested students</legend>
+            <p className="text-xs text-muted-foreground">Only students who click “I’m interested” can see the details you choose to share.</p>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={form.shareContactEmail}
+                disabled={!account?.email && !form.shareContactEmail}
+                onChange={(event) => setForm((current) => ({ ...current, shareContactEmail: event.target.checked }))}
+              />
+              <span>Email{account?.email ? ` (${account.email})` : ' (not available on your account)'}</span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={form.shareContactPhone}
+                disabled={!account?.phone.trim() && !form.shareContactPhone}
+                onChange={(event) => setForm((current) => ({ ...current, shareContactPhone: event.target.checked }))}
+              />
+              <span>Phone{account?.phone.trim() ? ` (${account.phone})` : ' (add a phone number to your profile first)'}</span>
+            </label>
+          </fieldset>
+
           <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 px-4 py-5 text-center hover:border-primary/50">
             <UploadCloud className="size-6 text-muted-foreground" aria-hidden="true" />
             <span className="text-sm font-medium">{poster?.name ?? (existingPosterUrl ? 'Current poster kept unless replaced' : 'Add a poster (optional)')}</span>
-            <span className="text-xs text-muted-foreground">PNG, JPEG, or WebP · up to 5 MB</span>
+            <span className="text-xs text-muted-foreground">PNG, JPEG, or WebP · up to 5 MB · resized to 503 x 318 and compressed</span>
             <input
               type="file"
               accept="image/png,image/jpeg,image/webp"

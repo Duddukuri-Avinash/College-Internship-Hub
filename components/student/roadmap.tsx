@@ -1,10 +1,10 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
-import { ArrowRight, Check, Code2, Sparkles, Target } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowRight, Check, Sparkles, Target } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Bar, MatchRing, PageHeader, Panel, selectClass } from '@/components/shared'
+import { MatchRing, PageHeader, Panel, selectClass } from '@/components/shared'
 import { internships, student } from '@/lib/data'
 import type { View } from '@/components/app-shell'
 import { cn } from '@/lib/utils'
@@ -240,15 +240,11 @@ export const roadmaps: Roadmap[] = marketRoleOrder
   .map((id) => allRoadmaps.find((item) => item.id === id))
   .filter((roadmap): roadmap is Roadmap => roadmap !== undefined)
   .map((roadmap, index) => ({ ...roadmap, marketRank: index + 1 }))
-export type QuizLevel = 'Beginner' | 'Intermediate' | 'Advanced'
-
-type Verification = { skill: string; method: 'quiz' | 'github'; detail: string | null }
-type GithubAnalysisSkill = { skill: string; detected: boolean; strength: 'strong' | 'weak' | null; evidence: string[] }
-type GithubAnalysis = { repo_url: string; skills: GithubAnalysisSkill[]; commits: { count: number; days: number; first_date: string | null; last_date: string | null }; commit_requirement_met: boolean; verified: string[] }
-type Status = 'verified' | 'claimed' | 'current' | 'next' | 'upcoming'
+type Status = 'completed' | 'current' | 'next' | 'upcoming'
 
 export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
   const { account, loading, resume, syncResumeSkills } = useStudentAccount()
+  const resumeSyncStarted = useRef<string | null>(null)
   const [roleId, setRoleId] = useState(roadmaps[0].id)
   const [marketRoadmaps, setMarketRoadmaps] = useState<Roadmap[] | null>(null)
   const [marketSources, setMarketSources] = useState<{ title: string; url: string }[]>([])
@@ -256,18 +252,12 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
   const [marketIsCurrent, setMarketIsCurrent] = useState(false)
   const [marketLoaded, setMarketLoaded] = useState(false)
   const [marketRefreshError, setMarketRefreshError] = useState<string | null>(null)
-  const [level, setLevel] = useState<QuizLevel>('Beginner')
-  const [verifications, setVerifications] = useState<Verification[]>([])
-  const [startingQuizSkill, setStartingQuizSkill] = useState<string | null>(null)
-  const [repoUrl, setRepoUrl] = useState('')
-  const [githubConnected, setGithubConnected] = useState(false)
-  const [githubLogin, setGithubLogin] = useState<string | null>(null)
-  const [githubMessage, setGithubMessage] = useState<string | null>(null)
-  const [githubError, setGithubError] = useState<string | null>(null)
-  const [githubAnalysis, setGithubAnalysis] = useState<GithubAnalysis | null>(null)
-  const [analyzingGithub, setAnalyzingGithub] = useState(false)
-  const [verifyingGithub, setVerifyingGithub] = useState(false)
-  const [syncingResume, setSyncingResume] = useState(false)
+  const [detectedResumeSkills, setDetectedResumeSkills] = useState<string[]>([])
+  const [checkingResume, setCheckingResume] = useState(false)
+  const [manualCompletedSkills, setManualCompletedSkills] = useState<string[]>([])
+  const [progressLoaded, setProgressLoaded] = useState(false)
+  const [progressError, setProgressError] = useState(false)
+  const [savingSkill, setSavingSkill] = useState<string | null>(null)
   const displayedRoadmaps = marketRoadmaps ?? roadmaps
   const rm = displayedRoadmaps.find((r) => r.id === roleId) ?? displayedRoadmaps[0]
   const known = useMemo(() => {
@@ -310,54 +300,67 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
   }, [])
 
   useEffect(() => {
-    const githubResult = new URLSearchParams(window.location.search).get('github')
-    if (githubResult === 'connected') setGithubMessage('GitHub account connected successfully.')
-    if (githubResult === 'already-linked') setGithubError('That GitHub account is already linked to another website account.')
-    if (githubResult) window.history.replaceState({}, '', window.location.pathname)
-    void Promise.all([
-      fetch('/api/student/verifications', { cache: 'no-store' }).then(async (response) => {
-        const result = await response.json()
-        if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to load skill verifications.')
-        setVerifications(result.verifications)
-      }),
-      fetch('/api/github/status', { cache: 'no-store' }).then(async (response) => {
-        const result = await response.json()
-        if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to load GitHub status.')
-        setGithubConnected(Boolean(result.connected))
-        setGithubLogin(typeof result.login === 'string' ? result.login : null)
-      }),
-    ]).catch((error: unknown) => toast.error(error instanceof Error ? error.message : 'Unable to load skill verification status.'))
+    let active = true
+    void fetch('/api/student/roadmap-progress', { cache: 'no-store' })
+      .then(async (response) => {
+        const result = await response.json() as { completedSkills?: unknown; error?: string; detail?: string }
+        if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to load roadmap progress.')
+        if (!Array.isArray(result.completedSkills) || !result.completedSkills.every((skill) => typeof skill === 'string')) {
+          throw new Error('The saved roadmap progress response is invalid.')
+        }
+        if (active) setManualCompletedSkills(result.completedSkills)
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setProgressError(true)
+          toast.error(error instanceof Error ? error.message : 'Unable to load roadmap progress.')
+        }
+      })
+      .finally(() => {
+        if (active) setProgressLoaded(true)
+      })
+    return () => { active = false }
   }, [])
 
-  async function syncSkillsFromResume() {
-    if (syncingResume) return
-    setSyncingResume(true)
-    try {
-      const detectedSkills = await syncResumeSkills()
-      if (detectedSkills.length) {
-        toast.success(`Checked your resume for skills (${detectedSkills.length} detected).`)
-      } else {
-        toast('No additional skills were detected in your resume.')
-      }
-    } catch (error: unknown) {
-      toast.error(error instanceof Error ? `Unable to read skills from your resume: ${error.message}` : 'Unable to read skills from your resume.')
-    } finally {
-      setSyncingResume(false)
+  useEffect(() => {
+    if (loading) return
+    if (!resume) {
+      resumeSyncStarted.current = null
+      setDetectedResumeSkills([])
+      return
     }
-  }
+    if (!marketLoaded || resumeSyncStarted.current === resume.id) return
+    resumeSyncStarted.current = resume.id
+    setDetectedResumeSkills([])
+    setCheckingResume(true)
+    const roadmapSkills = displayedRoadmaps.flatMap((roadmap) => roadmap.steps.map((step) => step.skill))
+    void syncResumeSkills(roadmapSkills)
+      .then((skills) => setDetectedResumeSkills(skills))
+      .catch((error: unknown) => {
+        toast.error(error instanceof Error ? `Unable to read skills from your resume: ${error.message}` : 'Unable to read skills from your resume.')
+      })
+      .finally(() => setCheckingResume(false))
+  }, [displayedRoadmaps, loading, marketLoaded, resume, syncResumeSkills])
+
+  const resumeSkillSet = useMemo(
+    () => new Set(detectedResumeSkills.map((skill) => skill.toLowerCase())),
+    [detectedResumeSkills],
+  )
+  const manualSkillSet = useMemo(
+    () => new Set(manualCompletedSkills.map((skill) => skill.toLowerCase())),
+    [manualCompletedSkills],
+  )
 
   const steps = useMemo(() => {
-    const verified = new Map(verifications.map((item) => [item.skill.toLowerCase(), item.method]))
     const base = rm.steps.map((s) => ({
       ...s,
-      method: verified.get(s.skill.toLowerCase()),
       claimed: known.has(s.skill.toLowerCase()),
+      completed: resumeSkillSet.has(s.skill.toLowerCase()) || manualSkillSet.has(s.skill.toLowerCase()),
     }))
     let seenCurrent = false
     let seenNext = false
     return base.map((s): typeof s & { status: Status } => {
-      if (s.method) return { ...s, status: 'verified' }
-      if (s.claimed) return { ...s, status: 'claimed' }
+      if (s.completed) return { ...s, status: 'completed' }
       if (!seenCurrent) {
         seenCurrent = true
         return { ...s, status: 'current' }
@@ -368,12 +371,38 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
       }
       return { ...s, status: 'upcoming' }
     })
-  }, [rm, known, verifications])
+  }, [rm, known, manualSkillSet, resumeSkillSet])
 
-  const completed = steps.filter((s) => s.status === 'verified')
+  const claimed = steps.filter((s) => s.claimed)
+  const completedCount = steps.filter((s) => s.completed).length
   const current = steps.find((s) => s.status === 'current')
   const next = steps.find((s) => s.status === 'next')
-  const pct = Math.round((completed.length / steps.length) * 100)
+
+  async function toggleSkillCompletion(skill: string) {
+    if (!progressLoaded || progressError || savingSkill) return
+    const key = skill.toLowerCase()
+    if (resumeSkillSet.has(key)) return
+    const completed = !manualSkillSet.has(key)
+    setSavingSkill(skill)
+    try {
+      const response = await fetch('/api/student/roadmap-progress', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ skill, completed }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to save roadmap progress.')
+      setManualCompletedSkills((currentSkills) =>
+        completed
+          ? [...currentSkills.filter((item) => item.toLowerCase() !== key), skill]
+          : currentSkills.filter((item) => item.toLowerCase() !== key),
+      )
+    } catch (error: unknown) {
+      toast.error(error instanceof Error ? error.message : 'Unable to save roadmap progress.')
+    } finally {
+      setSavingSkill(null)
+    }
+  }
 
   const related = useMemo(() => {
     const roadmapSkills = new Set(rm.steps.map((s) => s.skill.toLowerCase()))
@@ -389,83 +418,12 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
       .slice(0, 3)
   }, [rm])
 
-  async function startQuiz(skill: string) {
-    if (startingQuizSkill) return
-    setStartingQuizSkill(skill)
-    try {
-      navigate({ name: 'quiz', skill, level })
-    } finally {
-      setStartingQuizSkill(null)
-    }
-  }
-
-  function connectGithub() {
-    window.location.assign('/api/github/login')
-  }
-
-  async function verifyGithub(skill: string) {
-    setGithubError(null)
-    setVerifyingGithub(true)
-    try {
-      const response = await fetch('/api/github/verify', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ skill, repo_url: repoUrl }),
-      })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.error ?? result.detail ?? 'GitHub verification failed.')
-      if (result.passed) {
-        setVerifications((current) => [...current.filter((item) => item.skill !== skill), { skill, method: 'github', detail: repoUrl }])
-        setGithubAnalysis((current) => current ? { ...current, verified: [...new Set([...current.verified, skill])] } : current)
-        toast.success(`${skill} verified by GitHub project`)
-      } else {
-        setGithubError(result.strength !== 'strong' ? `${skill} has no strong file or dependency evidence.` : 'The repository needs at least 5 commits by you spread over 2 or more days.')
-      }
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'GitHub verification failed.'
-      setGithubError(message)
-      throw error
-    } finally {
-      setVerifyingGithub(false)
-    }
-  }
-
-  async function analyzeGithub() {
-    setGithubError(null)
-    setGithubAnalysis(null)
-    setAnalyzingGithub(true)
-    try {
-      const response = await fetch('/api/github/analyze', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ repo_url: repoUrl }) })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.error ?? result.detail ?? 'GitHub analysis failed.')
-      setGithubAnalysis(result as GithubAnalysis)
-    } catch (error: unknown) {
-      setGithubError(error instanceof Error ? error.message : 'GitHub analysis failed.')
-    } finally {
-      setAnalyzingGithub(false)
-    }
-  }
-
-  async function disconnectGithub() {
-    setGithubError(null)
-    const response = await fetch('/api/github/disconnect', { method: 'DELETE' })
-    const result = await response.json()
-    if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to disconnect GitHub.')
-    setGithubConnected(false)
-    setGithubLogin(null)
-    setGithubMessage('GitHub account disconnected.')
-  }
-
   return (
     <>
       <PageHeader title="Skill Roadmap" description="Explore the top 25 market-demand roles and the role-specific skills to learn for each one." />
 
       {loading && <p className="text-sm text-muted-foreground">Loading your student details…</p>}
-      {resume && (
-        <Button variant="outline" className="mb-4" onClick={() => void syncSkillsFromResume()} disabled={loading || syncingResume}>
-          {syncingResume ? 'Reading resume skills…' : 'Sync skills from resume'}
-        </Button>
-      )}
+      {checkingResume && <p className="mb-4 text-sm text-muted-foreground">Checking your resume for skills…</p>}
 
       <div className="max-w-xl">
         <label htmlFor="roadmap-role" className="mb-2 block text-sm font-medium">Choose a role</label>
@@ -476,7 +434,7 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
           onChange={(event) => setRoleId(event.target.value)}
           aria-label="Choose a role for the skill roadmap"
         >
-          {displayedRoadmaps.map((r) => <option key={r.id} value={r.id}>#{r.marketRank} — {r.role}</option>)}
+          {displayedRoadmaps.map((r) => <option key={r.id} value={r.id}>{r.marketRank} — {r.role}</option>)}
         </select>
         <div className="mt-2 text-xs text-muted-foreground" aria-live="polite">
           {!marketLoaded
@@ -488,43 +446,22 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
                 : `Market refresh unavailable; showing the curated roadmap. ${marketRefreshError ?? ''}`}
           {marketSources.length > 0 && <p className="mt-1">Sources: {marketSources.slice(0, 5).map((source, index) => <span key={source.url}>{index > 0 ? ' · ' : ''}<a className="underline underline-offset-2" href={source.url} target="_blank" rel="noreferrer">{source.title}</a></span>)}</p>}
         </div>
-        <label htmlFor="roadmap-level" className="mb-2 mt-4 block text-sm font-medium">Quiz level</label>
-        <select
-          id="roadmap-level"
-          className={selectClass}
-          value={level}
-          onChange={(event) => setLevel(event.target.value as QuizLevel)}
-          aria-label="Choose your quiz level"
-        >
-          <option value="Beginner">Beginner — fundamentals</option>
-          <option value="Intermediate">Intermediate — applied scenarios</option>
-          <option value="Advanced">Advanced — design and edge cases</option>
-        </select>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="flex flex-col gap-6 lg:col-span-1">
           <Panel title={`${rm.role} — recommended skills`}>
-            <p className="mb-2 text-xs font-medium uppercase tracking-wide text-primary">Market-demand rank #{rm.marketRank}</p>
+            <p className="mb-2 text-xs font-medium uppercase tracking-wide text-primary">Market-demand rank {rm.marketRank}</p>
             <p className="text-sm text-muted-foreground">{rm.summary}</p>
-            <div className="mt-4 flex items-baseline justify-between">
-              <span className="text-3xl font-semibold tabular-nums">{pct}%</span>
-              <span className="text-xs text-muted-foreground">
-                {completed.length} of {steps.length} skills
-              </span>
-            </div>
-            <Bar value={pct} tone={pct === 100 ? 'success' : 'primary'} className="mt-3" />
+            <p className="mt-4 text-xs text-muted-foreground">{completedCount} of {steps.length} skills complete</p>
           </Panel>
 
           <Panel title="Where you are">
             <dl className="flex flex-col gap-4 text-sm">
               <div className="flex gap-3">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-success/10 text-success">
-                  <Check className="size-4" aria-hidden="true" />
-                </span>
                 <div>
-                  <dt className="text-xs text-muted-foreground">Completed</dt>
-                  <dd className="font-medium">{completed.length ? completed.map((c) => c.skill).join(', ') : 'None yet'}</dd>
+                  <dt className="text-xs text-muted-foreground">Skills in your profile</dt>
+                  <dd className="font-medium">{claimed.length ? claimed.map((skill) => skill.skill).join(', ') : 'No matching skills yet'}</dd>
                 </div>
               </div>
               <div className="flex gap-3">
@@ -533,7 +470,7 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
                 </span>
                 <div>
                   <dt className="text-xs text-muted-foreground">Current skill</dt>
-                  <dd className="font-medium">{current?.skill ?? 'All skills complete'}</dd>
+                  <dd className="font-medium">{current?.skill ?? 'All recommended skills completed'}</dd>
                 </div>
               </div>
               <div className="flex gap-3">
@@ -551,88 +488,52 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
 
         <div className="flex flex-col gap-6 lg:col-span-2">
           <Panel title="Learning path">
+            {progressError && <p className="mb-4 text-sm text-destructive">Roadmap progress could not be loaded. Refresh the page to try again.</p>}
             <ol className="flex flex-col">
               {steps.map((s, idx) => (
                 <li key={s.skill} className="relative flex gap-4 pb-6 last:pb-0">
-                  {idx < steps.length - 1 && <span className={cn('absolute left-4 top-8 h-[calc(100%-2rem)] w-0.5 -translate-x-1/2', s.status === 'verified' ? 'bg-success' : 'bg-border')} aria-hidden="true" />}
+                  {idx < steps.length - 1 && <span className="absolute left-4 top-8 h-[calc(100%-2rem)] w-0.5 -translate-x-1/2 bg-border" aria-hidden="true" />}
                   <span
                     className={cn(
                       'relative z-10 flex size-8 shrink-0 items-center justify-center rounded-full border-2 text-xs font-semibold',
-                      s.status === 'verified' && 'border-success bg-success text-success-foreground',
+                      s.status === 'completed' && 'border-primary bg-primary/10 text-primary',
                       s.status === 'current' && 'border-primary bg-accent text-primary',
                       s.status === 'next' && 'border-warning bg-warning/15 text-warning-foreground',
                       s.status === 'upcoming' && 'border-border bg-card text-muted-foreground',
                     )}
                     aria-current={s.status === 'current' ? 'step' : undefined}
                   >
-                    {s.status === 'verified' ? <Check className="size-4" aria-hidden="true" /> : idx + 1}
+                    {s.completed ? <Check className="size-4" aria-hidden="true" /> : idx + 1}
                   </span>
                   <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                       <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                         {s.skill}
+                        {s.completed && <span className="rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 text-xs text-primary">Complete</span>}
                         {s.status === 'current' && <span className="rounded-full border border-primary/20 bg-accent px-2 py-0.5 text-xs text-primary">Current</span>}
                         {s.status === 'next' && <span className="rounded-full border border-warning/30 bg-warning/15 px-2 py-0.5 text-xs text-warning-foreground">Recommended next</span>}
-                        {s.status === 'verified' && <span className="text-xs font-normal text-success">Verified by {s.method === 'github' ? 'GitHub project' : 'quiz'}</span>}
-                        {s.status === 'claimed' && <span className="text-xs font-normal text-warning-foreground">In resume, not verified</span>}
+                        {!s.completed && s.claimed && <span className="text-xs font-normal text-muted-foreground">In your profile</span>}
                       </p>
                       <p className="text-xs text-muted-foreground">{s.why}</p>
                     </div>
-                    {s.status !== 'verified' && (
-                      <div className="flex flex-wrap justify-end gap-2">
-                        <Button size="sm" variant="outline" disabled={startingQuizSkill !== null} onClick={() => void startQuiz(s.skill).catch((error: unknown) => toast.error(error instanceof Error ? error.message : 'Unable to start the quiz.'))}>
-                          {startingQuizSkill === s.skill ? 'Opening quiz…' : 'Take quiz'}
-                        </Button>
-                      </div>
-                    )}
+                    <Button
+                      variant={s.completed ? 'secondary' : 'outline'}
+                      size="sm"
+                      onClick={() => void toggleSkillCompletion(s.skill)}
+                      disabled={!progressLoaded || progressError || savingSkill !== null || resumeSkillSet.has(s.skill.toLowerCase())}
+                      aria-pressed={s.completed}
+                    >
+                      {savingSkill === s.skill ? 'Saving…' : resumeSkillSet.has(s.skill.toLowerCase()) ? 'Detected in resume' : manualSkillSet.has(s.skill.toLowerCase()) ? 'Mark incomplete' : 'Mark complete'}
+                    </Button>
                   </div>
                 </li>
               ))}
             </ol>
           </Panel>
 
-          <Panel title="GitHub project verification">
-            <p className="text-sm text-muted-foreground">
-              Connect GitHub to verify technical skills automatically. The repository must belong to you and pass the required project checks.
-            </p>
-            {!githubConnected ? (
-              <Button className="mt-4" onClick={connectGithub}>
-                <Code2 /> Sign in with GitHub
-              </Button>
-            ) : (
-              <div className="mt-4 flex flex-col gap-3">
-                <p className="text-sm text-success">Connected as {githubLogin ?? 'your GitHub account'}</p>
-                <div className="flex flex-col gap-3 sm:flex-row">
-                  <input className={selectClass} value={repoUrl} onChange={(event) => setRepoUrl(event.target.value)} placeholder="https://github.com/you/project" aria-label="GitHub repository URL" />
-                  <Button disabled={!repoUrl || analyzingGithub || verifyingGithub} onClick={() => void analyzeGithub()}>{analyzingGithub ? 'Analyzing…' : 'Analyze repository'}</Button>
-                </div>
-                {githubAnalysis && (
-                  <div className="rounded-lg border p-4">
-                    <p className="text-sm font-medium">We found these skills in your project</p>
-                    <p className="mt-1 text-xs text-muted-foreground">Your commits: {githubAnalysis.commits.count} across {githubAnalysis.commits.days} day{githubAnalysis.commits.days === 1 ? '' : 's'}.</p>
-                    <ul className="mt-3 flex flex-col gap-3">
-                      {githubAnalysis.skills.filter((item) => item.detected).map((item) => (
-                        <li key={item.skill} className="rounded-md bg-muted/40 p-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-sm font-medium">{item.skill} <span className="text-xs font-normal text-muted-foreground">({item.strength ?? 'weak'} evidence)</span></span>
-                            {item.strength === 'strong' && <Button size="sm" variant="outline" disabled={verifyingGithub} onClick={() => void verifyGithub(item.skill).catch(() => undefined)}>{githubAnalysis.verified.includes(item.skill) ? 'Verified' : 'Verify'}</Button>}
-                          </div>
-                          <ul className="mt-2 flex flex-col gap-1 text-xs text-muted-foreground">{item.evidence.map((evidence) => <li key={evidence}>• {evidence}</li>)}</ul>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                <Button type="button" variant="outline" className="self-start" onClick={() => void disconnectGithub().catch((error: unknown) => setGithubError(error instanceof Error ? error.message : 'Unable to disconnect GitHub.'))}>Disconnect</Button>
-              </div>
-            )}
-            {githubMessage && <p className="mt-3 text-sm text-success">{githubMessage}</p>}
-            {githubError && <p role="alert" className="mt-3 text-sm text-destructive">{githubError}</p>}
-          </Panel>
-
           <Panel title="Related internships" action={<Button variant="ghost" size="sm" onClick={() => navigate({ name: 'discover' })}>Browse all <ArrowRight /></Button>}>
             {related.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No open internships match this role right now. Finish your current skill and check Find Internships again.</p>
+              <p className="text-sm text-muted-foreground">No open internships match this role right now. Review this roadmap and check Find Internships again.</p>
             ) : (
               <ul className="flex flex-col gap-3">
                 {related.map(({ i, overlap }) => (

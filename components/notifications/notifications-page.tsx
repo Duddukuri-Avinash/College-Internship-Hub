@@ -19,6 +19,8 @@ const icons: Record<string, typeof Bell> = {
   verification: FileCheck2,
   contest: Trophy,
   event: CalendarDays,
+  activity_post: CalendarDays,
+  activity_update: CalendarDays,
 }
 
 export function relativeTime(value: string) {

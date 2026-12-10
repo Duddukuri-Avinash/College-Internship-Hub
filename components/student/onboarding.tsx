@@ -12,6 +12,7 @@ import type { View } from '@/components/app-shell'
 import { cn } from '@/lib/utils'
 import { useStudentAccount } from '@/components/student/student-account-provider'
 import { extractResumeSkills } from '@/lib/resume-skills'
+import { DEFAULT_STUDENT_ACTIVITIES, type StudentActivityCategory } from '@/lib/student-activities'
 
 const DOMAINS = ['Data Analytics', 'Data Science / ML', 'Web Development', 'Software Engineering', 'Cloud / DevOps', 'Cybersecurity', 'Embedded / IoT', 'Core Engineering']
 const ACCEPTED = ['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']
@@ -35,12 +36,14 @@ type Form = {
   address: string
   resume: string
   about: string
+  activityCategories: StudentActivityCategory[]
+  activityNames: string[]
   education: { level: string; institution: string; period: string; score: string }[]
   projects: { title: string; summary: string; tech: string[]; url: string }[]
   achievements: string[]
 }
 
-const empty: Form = { branch: '', year: '', section: '', cgpa: '', skills: [], languages: [], tools: [], certifications: [], linkedin: '', github: '', domain: '', mode: '', location: '', dob: '', gender: '', address: '', resume: '', about: '', education: [], projects: [], achievements: [] }
+const empty: Form = { branch: '', year: '', section: '', cgpa: '', skills: [], languages: [], tools: [], certifications: [], linkedin: '', github: '', domain: '', mode: '', location: '', dob: '', gender: '', address: '', resume: '', about: '', activityCategories: [], activityNames: [], education: [], projects: [], achievements: [] }
 
 export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View) => void; firstLogin: boolean; name?: string }) {
   const { account, resume: savedResume, loading, updateStudentDetails, uploadResume } = useStudentAccount()
@@ -93,6 +96,8 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
       address: account.address,
       resume: savedResume?.fileName ?? current.resume,
       about: account.about ?? '',
+      activityCategories: account.activityInterests.categories,
+      activityNames: account.activityInterests.activityNames,
       education: (account.portfolioEducation ?? []).map((item) => ({ ...item })),
       projects: (account.portfolioProjects ?? []).map((item) => ({ ...item, url: item.url ?? '', tech: [...item.tech] })),
       achievements: account.portfolioAchievements ?? [],
@@ -191,6 +196,7 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
         gender: f.gender,
         address: f.address,
         about: f.about,
+        activityInterests: { categories: f.activityCategories, activityNames: f.activityNames },
         portfolioEducation,
         portfolioProjects,
         portfolioAchievements: f.achievements,
@@ -267,6 +273,45 @@ export function Onboarding({ navigate, firstLogin, name }: { navigate: (v: View)
                 className="w-full rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
               />
             </Field>
+          </Panel>
+
+          <Panel title="Activity notification interests">
+            <div className="flex flex-col gap-4">
+              <p className="text-sm text-muted-foreground">
+                Choose categories and activity names you care about. New matching activities and important updates will notify you; all students can still browse every post.
+              </p>
+              <fieldset className="flex flex-wrap gap-4">
+                <legend className="mb-2 text-sm font-medium">Categories</legend>
+                {(['sports', 'cultural'] as const).map((category) => (
+                  <label key={category} className="flex items-center gap-2 text-sm capitalize">
+                    <input
+                      type="checkbox"
+                      checked={f.activityCategories.includes(category)}
+                      onChange={(event) => set(
+                        'activityCategories',
+                        event.target.checked
+                          ? [...f.activityCategories, category]
+                          : f.activityCategories.filter((item) => item !== category),
+                      )}
+                    />
+                    {category}
+                  </label>
+                ))}
+              </fieldset>
+              <Field
+                label="Specific activities"
+                htmlFor="ob-activity-interests"
+                hint="Add any number of interests, including custom sports or cultural activities."
+              >
+                <TagInput
+                  id="ob-activity-interests"
+                  value={f.activityNames}
+                  onChange={(value) => set('activityNames', value)}
+                  placeholder="e.g. Cricket, Singing, or a custom activity"
+                  suggestions={[...DEFAULT_STUDENT_ACTIVITIES.sports, ...DEFAULT_STUDENT_ACTIVITIES.cultural]}
+                />
+              </Field>
+            </div>
           </Panel>
 
           <Panel title="Education & projects">

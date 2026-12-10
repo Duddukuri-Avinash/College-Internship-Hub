@@ -363,13 +363,13 @@ export async function extractResumeText(file: File) {
   return (await extractResume(file)).text
 }
 
-export function extractSkillsFromText(text: string) {
+export function extractSkillsFromText(text: string, extraSkills: string[] = []) {
   const sections = splitSections(text)
-  return createSkillMatcher()(text, (sections.skills ?? []).join('\n')).map((s) => s.skill)
+  return createSkillMatcher(extraSkills)(text, (sections.skills ?? []).join('\n')).map((s) => s.skill)
 }
 
-export async function extractResumeSkills(file: File) {
-  return extractSkillsFromText(await extractResumeText(file))
+export async function extractResumeSkills(file: File, extraSkills: string[] = []) {
+  return extractSkillsFromText(await extractResumeText(file), extraSkills)
 }
 
 export function classifyResumeText(text: string): { isResume: boolean; reason?: string } {

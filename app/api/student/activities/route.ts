@@ -3,7 +3,9 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { authenticate } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
 import { ApiError, apiErrorResponse } from '@/lib/server/http'
-import { readStudentActivityPayload } from '@/lib/server/student-activities'
+import { notifyActivityInterestMatches } from '@/lib/server/activity-notifications'
+import { readStudentActivityPayload, validateStudentActivityContactSelection } from '@/lib/server/student-activities'
+import { normalizeRegistrationUrl } from '@/lib/student-event-posts'
 
 type ActivityRow = {
   id: number
@@ -14,8 +16,12 @@ type ActivityRow = {
   description: string
   starts_at: Date
   venue: string
+  registration_url: string | null
   organizer_name: string
+  organizer_phone: string | null
   contact_email: string
+  share_contact_phone: boolean
+  share_contact_email: boolean
   poster_url: string | null
   created_by_student_id: number
   created_at: Date
@@ -39,8 +45,9 @@ export async function GET(request: NextRequest) {
       .input('studentId', sql.Int, studentId)
       .query<ActivityRow>(`
         SELECT p.id, p.category, p.activity_name, p.title, p.post_type, p.description,
-               p.starts_at, p.venue,
+               p.starts_at, p.venue, p.registration_url, p.share_contact_phone, p.share_contact_email,
                LTRIM(RTRIM(CONCAT(u.first_name, ' ', u.last_name))) AS organizer_name,
+               s.phone AS organizer_phone,
                u.email AS contact_email,
                CASE WHEN p.poster_image IS NULL THEN NULL
                     ELSE CONCAT('/api/student/activities/', p.id, '/poster') END AS poster_url,
@@ -91,8 +98,12 @@ export async function GET(request: NextRequest) {
           description: post.description,
           startsAt: post.starts_at.toISOString(),
           venue: post.venue,
+          registrationUrl: normalizeRegistrationUrl(post.registration_url),
           organizerName: post.organizer_name,
-          contactEmail: post.contact_email,
+          contactPhone: (isCreator || post.is_interested) && post.share_contact_phone ? post.organizer_phone : null,
+          contactEmail: (isCreator || post.is_interested) && post.share_contact_email ? post.contact_email : null,
+          shareContactPhone: isCreator && post.share_contact_phone,
+          shareContactEmail: isCreator && post.share_contact_email,
           posterUrl: post.poster_url,
           createdAt: post.created_at.toISOString(),
           interestedCount: post.interested_count,
@@ -111,6 +122,7 @@ export async function POST(request: NextRequest) {
   try {
     const { studentId } = await requireStudent(request)
     const { input, poster } = await readStudentActivityPayload(request)
+    await validateStudentActivityContactSelection(studentId, input.shareContactPhone, input.shareContactEmail)
     const result = await (await getPool()).request()
       .input('studentId', sql.Int, studentId)
       .input('category', sql.VarChar(20), input.category)
@@ -120,22 +132,42 @@ export async function POST(request: NextRequest) {
       .input('description', sql.NVarChar(2000), input.description)
       .input('startsAt', sql.DateTime2, new Date(input.startsAt))
       .input('venue', sql.NVarChar(250), input.venue)
+      .input('registrationUrl', sql.NVarChar(2048), input.registrationUrl)
+      .input('shareContactPhone', sql.Bit, input.shareContactPhone)
+      .input('shareContactEmail', sql.Bit, input.shareContactEmail)
       .input('posterImage', sql.VarBinary(sql.MAX), poster?.data ?? null)
       .input('posterMimeType', sql.VarChar(30), poster?.mimeType ?? null)
       .query<{ id: number }>(`
         INSERT INTO student_activity_posts (
           created_by_student_id, category, activity_name, title, post_type, description,
-          starts_at, venue, poster_image, poster_mime_type, created_at
+          starts_at, venue, registration_url, share_contact_phone, share_contact_email,
+          poster_image, poster_mime_type, created_at
         )
         OUTPUT INSERTED.id
         VALUES (
           @studentId, @category, @activityName, @title, @postType, @description,
-          @startsAt, @venue, @posterImage, @posterMimeType, GETUTCDATE()
+          @startsAt, @venue, @registrationUrl, @shareContactPhone, @shareContactEmail,
+          @posterImage, @posterMimeType, GETUTCDATE()
         )
       `)
     const id = result.recordset[0]?.id
     if (!id) throw new Error('The student activity was not saved.')
-    return NextResponse.json({ id: String(id) }, { status: 201 })
+    let notificationError = false
+    try {
+      await notifyActivityInterestMatches({
+        postId: id,
+        creatorStudentId: studentId,
+        category: input.category,
+        activityName: input.activityName,
+        title: input.title,
+        startsAt: new Date(input.startsAt),
+        venue: input.venue,
+      })
+    } catch (error) {
+      notificationError = true
+      console.error(`Activity ${id} was saved, but matching students could not be notified:`, error)
+    }
+    return NextResponse.json({ id: String(id), notificationError }, { status: 201 })
   } catch (error) {
     return apiErrorResponse(error, 'Student activity creation failed')
   }

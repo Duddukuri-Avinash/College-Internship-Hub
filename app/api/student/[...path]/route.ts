@@ -15,6 +15,7 @@ import type { Roadmap } from '@/lib/server/roadmaps'
 import { getVerifications } from '@/lib/server/skill-verification'
 import { postQuizRoute } from '@/lib/server/quiz-route'
 import { readUpload, resolveUpload, uploadRoot } from '@/lib/server/uploads'
+import { studentActivityInterestsSchema, type StudentActivityInterests } from '@/lib/student-activities'
 
 const accountSchema = z.object({
   branch: z.string().trim().min(1).max(120),
@@ -38,6 +39,7 @@ const accountSchema = z.object({
   gender: z.string().max(20).optional(),
   address: z.string().max(1000).optional(),
   about: z.string().max(5000).optional(),
+  activityInterests: studentActivityInterestsSchema.optional(),
   portfolioEducation: z.array(z.object({
     level: z.string().trim().min(1).max(120),
     institution: z.string().trim().min(1).max(200),
@@ -73,6 +75,10 @@ const roadmapSchema = z.object({
 })
 
 const roadmapsSchema = z.object({ roadmaps: z.array(roadmapSchema).min(1).max(50) })
+const roadmapProgressSchema = z.object({
+  skill: z.string().trim().min(1).max(120),
+  completed: z.boolean(),
+})
 
 const selfFoundInternshipSchema = z.object({
   company: z.string().trim().min(1).max(200),
@@ -119,6 +125,7 @@ type StudentRow = {
   portfolio_education: string | { level: string; institution: string; period: string; score: string }[] | null
   portfolio_projects: string | { title: string; summary: string; tech: string[]; url?: string }[] | null
   portfolio_achievements: string | string[] | null
+  activity_interests: string | StudentActivityInterests | null
   roll_number: string
   email: string
   first_name: string
@@ -175,6 +182,16 @@ function arrayValue(value: string | string[] | null): string[] {
     return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
   } catch {
     throw new Error('Stored student profile data is invalid.')
+  }
+}
+
+function activityInterestsValue(value: StudentRow['activity_interests']): StudentActivityInterests {
+  if (!value) return { categories: [], activityNames: [] }
+  if (typeof value !== 'string') return studentActivityInterestsSchema.parse(value)
+  try {
+    return studentActivityInterestsSchema.parse(JSON.parse(value))
+  } catch {
+    throw new Error('Stored student activity interests are invalid.')
   }
 }
 
@@ -284,6 +301,44 @@ function requireStudent(user: Awaited<ReturnType<typeof authenticate>>) {
   return user.student_id
 }
 
+async function getRoadmapProgress(request: NextRequest) {
+  const studentId = requireStudent(await authenticate(request))
+  const pool = await getPool()
+  const result = await pool.request()
+    .input('studentId', sql.Int, studentId)
+    .query<{ skill_name: string }>(`
+      SELECT skill_name
+      FROM student_roadmap_completions
+      WHERE student_id = @studentId
+    `)
+  return NextResponse.json({ completedSkills: result.recordset.map((row) => row.skill_name) })
+}
+
+async function updateRoadmapProgress(request: NextRequest) {
+  const studentId = requireStudent(await authenticate(request))
+  const input = roadmapProgressSchema.parse(await readJson(request))
+  const pool = await getPool()
+  const query = pool.request()
+    .input('studentId', sql.Int, studentId)
+    .input('skillName', sql.NVarChar(120), input.skill)
+
+  if (input.completed) {
+    await query.query(`
+      MERGE student_roadmap_completions WITH (HOLDLOCK) AS target
+      USING (SELECT @studentId AS student_id, @skillName AS skill_name) AS source
+        ON target.student_id = source.student_id AND target.skill_name = source.skill_name
+      WHEN NOT MATCHED BY TARGET THEN
+        INSERT (student_id, skill_name) VALUES (source.student_id, source.skill_name);
+    `)
+  } else {
+    await query.query(`
+      DELETE FROM student_roadmap_completions
+      WHERE student_id = @studentId AND skill_name = @skillName
+    `)
+  }
+  return NextResponse.json({ ok: true })
+}
+
 async function getPublishedInternships(request: NextRequest, requestedId?: string) {
   const user = await authenticate(request)
   const studentId = requireStudent(user)
@@ -382,7 +437,7 @@ async function getAccount(request: NextRequest) {
              s.skills, s.programming_languages, s.tools, s.certifications, s.linked_in, s.github,
              s.preferred_domain, s.preferred_mode, s.preferred_location, s.dob, s.gender, s.address,
              s.about, s.portfolio_education, s.portfolio_projects,
-             s.portfolio_achievements,
+             s.portfolio_achievements, s.activity_interests,
              u.email, u.first_name, u.last_name
       FROM students s
       INNER JOIN users u ON u.id = s.user_id
@@ -468,6 +523,7 @@ async function getAccount(request: NextRequest) {
       gender: student.gender ?? '',
       address: student.address ?? '',
       about: student.about ?? '',
+      activityInterests: activityInterestsValue(student.activity_interests),
       portfolioEducation: jsonObjectArray<{ level: string; institution: string; period: string; score: string }>(student.portfolio_education, 'education portfolio'),
       portfolioProjects: jsonObjectArray<{ title: string; summary: string; tech: string[]; url?: string }>(student.portfolio_projects, 'project portfolio')
         .map((project) => ({ ...project, url: project.url ?? '' })),
@@ -549,6 +605,8 @@ async function updateAccount(request: NextRequest) {
     .input('addressProvided', sql.Bit, input.address !== undefined)
     .input('about', sql.NVarChar(sql.MAX), input.about?.trim() || null)
     .input('aboutProvided', sql.Bit, input.about !== undefined)
+    .input('activityInterests', sql.NVarChar(sql.MAX), input.activityInterests ? JSON.stringify(input.activityInterests) : null)
+    .input('activityInterestsProvided', sql.Bit, input.activityInterests !== undefined)
     .input('portfolioEducation', sql.NVarChar(sql.MAX), JSON.stringify(input.portfolioEducation ?? []))
     .input('educationProvided', sql.Bit, input.portfolioEducation !== undefined)
     .input('portfolioProjects', sql.NVarChar(sql.MAX), JSON.stringify(input.portfolioProjects ?? []))
@@ -565,6 +623,7 @@ async function updateAccount(request: NextRequest) {
           gender = CASE WHEN @genderProvided = 1 THEN @gender ELSE gender END,
           address = CASE WHEN @addressProvided = 1 THEN @address ELSE address END,
           about = CASE WHEN @aboutProvided = 1 THEN @about ELSE about END,
+          activity_interests = CASE WHEN @activityInterestsProvided = 1 THEN @activityInterests ELSE activity_interests END,
           portfolio_education = CASE WHEN @educationProvided = 1 THEN @portfolioEducation ELSE portfolio_education END,
           portfolio_projects = CASE WHEN @projectsProvided = 1 THEN @portfolioProjects ELSE portfolio_projects END,
           portfolio_achievements = CASE WHEN @achievementsProvided = 1 THEN @portfolioAchievements ELSE portfolio_achievements END,
@@ -918,6 +977,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
   try {
     const { path: routePath } = await context.params
     if (routePath.length === 1 && routePath[0] === 'me') return await getAccount(request)
+    if (routePath.length === 1 && routePath[0] === 'roadmap-progress') return await getRoadmapProgress(request)
     if (routePath.length === 1 && routePath[0] === 'internships') {
       return NextResponse.json({ internships: await getPublishedInternships(request) })
     }
@@ -941,12 +1001,17 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pat
 }
 
 export async function PATCH(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
+  let routePath: string[] = []
   try {
-    const { path: routePath } = await context.params
+    ({ path: routePath } = await context.params)
     if (routePath.length === 1 && routePath[0] === 'me') return await updateAccount(request)
+    if (routePath.length === 1 && routePath[0] === 'roadmap-progress') return await updateRoadmapProgress(request)
     return NextResponse.json({ error: 'Not found.' }, { status: 404 })
   } catch (error) {
-    if (error instanceof z.ZodError) return NextResponse.json({ error: 'Invalid student account details.' }, { status: 422 })
+    if (error instanceof z.ZodError) {
+      const message = routePath[0] === 'roadmap-progress' ? 'Invalid roadmap progress.' : 'Invalid student account details.'
+      return NextResponse.json({ error: message }, { status: 422 })
+    }
     return apiErrorResponse(error, 'Next.js student update failed')
   }
 }

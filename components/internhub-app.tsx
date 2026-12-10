@@ -201,7 +201,7 @@ export function InternHubApp() {
           {view.name === 'student-dashboard' && <StudentDashboard navigate={navigate} />}
           {view.name === 'discover' && <Discover navigate={navigate} />}
           {view.name === 'hackathons' && <StudentHackathons />}
-          {view.name === 'student-events' && <StudentContestsEvents initialTab={view.tab} />}
+          {view.name === 'student-events' && <StudentContestsEvents initialTab={view.tab} navigate={navigate} />}
           {view.name === 'internship' && <InternshipDetail id={view.id} navigate={navigate} />}
           {view.name === 'my-internships' && <MyInternships navigate={navigate} />}
           {view.name === 'seniors' && <Seniors navigate={navigate} />}

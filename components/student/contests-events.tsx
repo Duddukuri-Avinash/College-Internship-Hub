@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Modal, PageHeader, Panel } from '@/components/shared'
 import { BranchMultiSelect } from '@/components/shared/branch-multi-select'
 import { StudentActivities } from '@/components/student/student-activities'
+import type { View } from '@/components/app-shell'
 import type { StudentContestsEventsTab } from '@/lib/student-activities'
 import type { StudentEventPostKind } from '@/lib/student-event-posts'
 
@@ -30,7 +31,13 @@ type StudentEventFeedResponse = {
 
 const MAX_POSTER_SIZE = 5 * 1024 * 1024
 
-export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?: StudentContestsEventsTab }) {
+export function StudentContestsEvents({
+  initialTab = 'contest',
+  navigate,
+}: {
+  initialTab?: StudentContestsEventsTab
+  navigate: (view: View) => void
+}) {
   const [posts, setPosts] = useState<StudentEventPost[]>([])
   const [canPost, setCanPost] = useState(false)
   const [activeTab, setActiveTab] = useState<StudentContestsEventsTab>(initialTab)
@@ -261,7 +268,7 @@ export function StudentContestsEvents({ initialTab = 'contest' }: { initialTab?:
             )}
           </section>
         ) : (
-          <StudentActivities category={activeTab} search={search} />
+          <StudentActivities category={activeTab} search={search} navigate={navigate} />
         )}
       </div>
 

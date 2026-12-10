@@ -8,6 +8,7 @@ import {
   getInternshipReadiness as calculateInternshipReadiness,
   getProfileCompletion as calculateProfileCompletion,
 } from '@/lib/student-metrics'
+import type { StudentActivityInterests } from '@/lib/student-activities'
 
 export type StudentAccount = {
   fullName: string
@@ -31,6 +32,7 @@ export type StudentAccount = {
   gender: string
   address: string
   about: string
+  activityInterests: StudentActivityInterests
   portfolioEducation: { level: string; institution: string; period: string; score: string }[]
   portfolioProjects: { title: string; summary: string; tech: string[]; url: string }[]
   portfolioAchievements: string[]
@@ -92,12 +94,13 @@ type StudentAccountContextValue = {
     gender: string
     address: string
     about?: string
+    activityInterests: StudentActivityInterests
     portfolioEducation?: { level: string; institution: string; period: string; score: string }[]
     portfolioProjects?: { title: string; summary: string; tech: string[]; url: string }[]
     portfolioAchievements?: string[]
   }) => Promise<void>
   uploadResume: (file: File) => Promise<void>
-  syncResumeSkills: () => Promise<string[]>
+  syncResumeSkills: (extraSkills?: string[]) => Promise<string[]>
   submitVerificationDocument: (file: File, kind: 'offer_letter' | 'certificate' | 'other') => Promise<void>
   downloadResume: () => Promise<string>
 }
@@ -183,6 +186,7 @@ export function StudentAccountProvider({ profile, children }: { profile: AuthPro
     gender: string
     address: string
     about?: string
+    activityInterests: StudentActivityInterests
     portfolioEducation?: { level: string; institution: string; period: string; score: string }[]
     portfolioProjects?: { title: string; summary: string; tech: string[]; url: string }[]
     portfolioAchievements?: string[]
@@ -218,7 +222,7 @@ export function StudentAccountProvider({ profile, children }: { profile: AuthPro
     setResume(result.document)
   }, [])
 
-  const syncResumeSkills = useCallback(async () => {
+  const syncResumeSkills = useCallback(async (extraSkills: string[] = []) => {
     if (!resume) return []
     const downloadResponse = await fetch(`/api/student/documents/${resume.id}/download`)
     if (!downloadResponse.ok) {
@@ -228,7 +232,7 @@ export function StudentAccountProvider({ profile, children }: { profile: AuthPro
       }
       throw new Error(result?.error ?? result?.detail ?? `Unable to download your resume (HTTP ${downloadResponse.status}).`)
     }
-    const detectedSkills = await extractResumeSkills(new File([await downloadResponse.blob()], resume.fileName, { type: resume.mimeType }))
+    const detectedSkills = await extractResumeSkills(new File([await downloadResponse.blob()], resume.fileName, { type: resume.mimeType }), extraSkills)
     if (!detectedSkills.length) return []
 
     const current = account
