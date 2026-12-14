@@ -16,7 +16,7 @@ import {
   requestPasswordReset,
   updatePassword,
   type AuthProfile,
-} from '@/lib/supabase/auth'
+} from '@/lib/mssql/auth'
 
 export type AuthScreen = 'login' | 'register' | 'verify' | 'forgot' | 'reset' | 'faculty-register' | 'faculty-pending'
 

@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Field } from '@/components/student/form-bits'
 import { Heading, PasswordInput, Shell } from '@/components/auth/auth-bits'
 import type { AuthScreen } from '@/components/auth/auth-flow'
-import type { AuthProfile } from '@/lib/supabase/auth'
+import type { AuthProfile } from '@/lib/mssql/auth'
 import { toast } from 'sonner'
 
 const ADMIN_ID = /^(?:ADM\d{3}|ADMIN-\d{3})$/i

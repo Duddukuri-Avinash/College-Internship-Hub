@@ -9,7 +9,7 @@ import { Bar, VerifyBadge, selectClass } from '@/components/shared'
 import { Field } from '@/components/student/form-bits'
 import { Heading, PasswordInput, Shell, passwordStrength } from '@/components/auth/auth-bits'
 import type { AuthScreen } from '@/components/auth/auth-flow'
-import { registerFaculty, type AuthProfile } from '@/lib/supabase/auth'
+import { registerFaculty, type AuthProfile } from '@/lib/mssql/auth'
 import { branches as defaultDepartments } from '@/lib/branches'
 
 type DepartmentOption = { code: string; name: string }

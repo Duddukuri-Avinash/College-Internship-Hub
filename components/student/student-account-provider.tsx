@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import type { AuthProfile } from '@/lib/supabase/auth'
+import type { AuthProfile } from '@/lib/mssql/auth'
 import { extractResumeSkills } from '@/lib/resume-skills'
 import {
   getInternshipReadiness as calculateInternshipReadiness,
