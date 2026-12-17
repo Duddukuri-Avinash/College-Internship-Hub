@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { CalendarDays, ExternalLink, MapPin, Trophy, Users } from 'lucide-react'
 import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
 import { PageHeader, Panel } from '@/components/shared'
 import type { Hackathon } from '@/lib/hackathons'
 
@@ -48,6 +49,14 @@ export function StudentHackathons() {
   }, [])
 
   const today = new Date().toISOString().slice(0, 10)
+  const orderedHackathons = useMemo(() => [...hackathons].sort((a, b) => {
+    const aCompleted = a.registrationDeadline < today
+    const bCompleted = b.registrationDeadline < today
+    if (aCompleted !== bCompleted) return aCompleted ? 1 : -1
+    return aCompleted
+      ? b.registrationDeadline.localeCompare(a.registrationDeadline)
+      : a.registrationDeadline.localeCompare(b.registrationDeadline)
+  }), [hackathons, today])
 
   return (
     <>
@@ -58,15 +67,22 @@ export function StudentHackathons() {
 
       {loading ? (
         <p className="text-sm text-muted-foreground" role="status">Loading hackathons…</p>
-      ) : hackathons.length ? (
+      ) : orderedHackathons.length ? (
         <div className="flex flex-col gap-4">
-          {hackathons.map((hackathon) => {
+          {orderedHackathons.map((hackathon, index) => {
+            const completed = hackathon.registrationDeadline < today
+            const previousCompleted = index > 0 ? orderedHackathons[index - 1].registrationDeadline < today : null
             const registrationClosed = hackathon.registrationDeadline < today
             return (
-              <Panel
-                key={hackathon.id}
-                className={hackathon.backgroundImageUrl ? 'relative isolate overflow-hidden bg-transparent p-0' : undefined}
-              >
+              <Fragment key={hackathon.id}>
+                {completed !== previousCompleted && (
+                  <h2 className="mt-2 border-b pb-2 text-lg font-semibold first:mt-0">
+                    {completed ? 'Completed hackathons' : 'Upcoming hackathons'}
+                  </h2>
+                )}
+                <Panel
+                  className={`${hackathon.backgroundImageUrl ? 'relative isolate overflow-hidden bg-transparent p-0' : ''} ${completed ? 'bg-muted/60' : ''}`}
+                >
                 {hackathon.backgroundImageUrl && (
                   <>
                     <img
@@ -160,7 +176,8 @@ export function StudentHackathons() {
                     )}
                   </div>
                 </article>
-              </Panel>
+                </Panel>
+              </Fragment>
             )
           })}
         </div>

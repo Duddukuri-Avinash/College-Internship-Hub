@@ -13,7 +13,8 @@
     "test:notifications": "node --test tests/notifications-policy.test.cjs",
     "test:role-permissions": "node --test tests/role-permissions.test.cjs",
     "test:student-event-posts": "node --test tests/student-event-posts.test.cjs",
-    "test:student-activities": "node --test tests/student-activities.test.cjs"
+    "test:student-activities": "node --test tests/student-activities.test.cjs",
+    "test:student-moderation": "node --test tests/student-activity-moderation.test.cjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",
@@ -31,9 +32,11 @@
     "next": "16.5.0",
     "next-themes": "^0.4.6",
     "nodemailer": "^10.2.1",
+    "papaparse": "^5.7.2",
     "pdfjs-dist": "^6.4.299",
     "react": "^19",
     "react-dom": "^19",
+    "read-excel-file": "^9.3.28",
     "shadcn": "^4.11.0",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.3.1",
@@ -46,6 +49,7 @@
     "@types/mssql": "^12.3.0",
     "@types/node": "^24",
     "@types/nodemailer": "^8.0.2",
+    "@types/papaparse": "^5.5.3",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "postcss": "^8.5",

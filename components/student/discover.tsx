@@ -6,13 +6,36 @@ import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { PageHeader, selectClass } from '@/components/shared'
+import { MultiSelectDropdown } from '@/components/shared/multi-select-dropdown'
 import { InternshipCard } from '@/components/student/internship-card'
 import { branches, daysUntil, internships, type Internship } from '@/lib/data'
 import type { View } from '@/components/app-shell'
 import { cn } from '@/lib/utils'
 import { branchName } from '@/lib/branches'
 
-const initial = { branch: '', year: '', skill: '', location: '', mode: '', duration: '', stipend: '', deadline: '', source: '' }
+type FilterState = {
+  branch: string
+  year: string
+  skill: string[]
+  location: string
+  mode: string
+  duration: string
+  stipend: string
+  deadline: string
+  source: string
+}
+
+const initial: FilterState = {
+  branch: '',
+  year: '',
+  skill: [],
+  location: '',
+  mode: '',
+  duration: '',
+  stipend: '',
+  deadline: '',
+  source: '',
+}
 
 export function Discover({ navigate }: { navigate: (v: View) => void }) {
   const [q, setQ] = useState('')
@@ -70,7 +93,7 @@ export function Discover({ navigate }: { navigate: (v: View) => void }) {
       .filter((i) => !term || [i.company, i.role, ...i.skills].some((s) => s.toLowerCase().includes(term)))
       .filter((i) => !f.branch || i.source === 'Self-Found' || i.branches.includes(f.branch))
       .filter((i) => !f.year || i.source === 'Self-Found' || i.years.includes(Number(f.year)))
-      .filter((i) => !f.skill || i.skills.includes(f.skill))
+      .filter((i) => !f.skill.length || f.skill.some((skill) => i.skills.includes(skill)))
       .filter((i) => !f.location || i.location === f.location)
       .filter((i) => !f.mode || i.mode === f.mode)
       .filter((i) => !f.duration || (f.duration === 'short' ? parseInt(i.duration) <= 8 : parseInt(i.duration) > 8))
@@ -80,13 +103,12 @@ export function Discover({ navigate }: { navigate: (v: View) => void }) {
       .sort((a, b) => (sort === 'match' ? b.match - a.match : sort === 'deadline' ? daysUntil(a.deadline) - daysUntil(b.deadline) : b.stipend - a.stipend))
   }, [q, f, sort, allInternships])
 
-  const activeCount = Object.values(f).filter(Boolean).length
-  const set = (k: keyof typeof initial) => (e: React.ChangeEvent<HTMLSelectElement>) => setF((p) => ({ ...p, [k]: e.target.value }))
+  const activeCount = Object.entries(f).filter(([key, value]) => key === 'skill' ? value.length > 0 : Boolean(value)).length
+  const set = (k: Exclude<keyof FilterState, 'skill'>) => (e: React.ChangeEvent<HTMLSelectElement>) => setF((p) => ({ ...p, [k]: e.target.value }))
 
-  const filters: { key: keyof typeof initial; label: string; options: [string, string][] }[] = [
+  const filters: { key: Exclude<keyof FilterState, 'skill'>; label: string; options: [string, string][] }[] = [
     { key: 'branch', label: 'Branch', options: branches.map((b) => [b, branchName(b)]) },
     { key: 'year', label: 'Year', options: [['2', '2nd Year'], ['3', '3rd Year'], ['4', '4th Year']] },
-    { key: 'skill', label: 'Skills', options: skills.map((s) => [s, s]) },
     { key: 'location', label: 'Location', options: locations.map((l) => [l, l]) },
     { key: 'mode', label: 'Mode', options: [['Remote', 'Remote'], ['On-site', 'On-site'], ['Hybrid', 'Hybrid']] },
     { key: 'duration', label: 'Duration', options: [['short', 'Up to 8 weeks'], ['long', 'More than 8 weeks']] },
@@ -94,6 +116,19 @@ export function Discover({ navigate }: { navigate: (v: View) => void }) {
     { key: 'deadline', label: 'Deadline', options: [['7', 'Within 7 days'], ['14', 'Within 14 days'], ['30', 'Within 30 days']] },
     { key: 'source', label: 'Source', options: [['College Opportunity', 'College Opportunity'], ['Self-Found', 'Self-Found'], ['Senior Referral', 'Senior Referral']] },
   ]
+  const renderFilter = (fl: (typeof filters)[number]) => (
+    <div key={fl.key} className="flex flex-col gap-1">
+      <label htmlFor={`f-${fl.key}`} className="text-xs font-medium text-muted-foreground">
+        {fl.label}
+      </label>
+      <select id={`f-${fl.key}`} value={f[fl.key]} onChange={set(fl.key)} className={selectClass}>
+        <option value="">Any</option>
+        {fl.options.map(([value, label]) => (
+          <option key={value} value={value}>{label}</option>
+        ))}
+      </select>
+    </div>
+  )
 
   return (
     <>
@@ -127,21 +162,21 @@ export function Discover({ navigate }: { navigate: (v: View) => void }) {
             )}
           </div>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
-            {filters.map((fl) => (
-              <div key={fl.key} className="flex flex-col gap-1">
-                <label htmlFor={`f-${fl.key}`} className="text-xs font-medium text-muted-foreground">
-                  {fl.label}
-                </label>
-                <select id={`f-${fl.key}`} value={f[fl.key]} onChange={set(fl.key)} className={selectClass}>
-                  <option value="">Any</option>
-                  {fl.options.map(([v, l]) => (
-                    <option key={v} value={v}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))}
+            {filters.slice(0, 2).map(renderFilter)}
+            <div className="flex flex-col gap-1">
+              <label htmlFor="f-skill" className="text-xs font-medium text-muted-foreground">Skills</label>
+              <MultiSelectDropdown
+                id="f-skill"
+                options={skills.map((skill) => ({ value: skill, label: skill }))}
+                value={f.skill}
+                onChange={(selectedSkills) => setF((current) => ({ ...current, skill: selectedSkills }))}
+                allLabel="Any"
+                showAllOptionCheck={false}
+                placeholder="Select skills"
+                emptyMeansAll
+              />
+            </div>
+            {filters.slice(2).map(renderFilter)}
           </div>
         </aside>
 

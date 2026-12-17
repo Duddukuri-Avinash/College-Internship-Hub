@@ -25,7 +25,7 @@ test('student activity posts accept custom activities in either supported catego
     title: 'Weekend game',
     postType: 'casual',
     description: 'Meet new people and play.',
-    startsAt: '2026-12-10T10:00:00.000Z',
+    startsAt: '2099-12-10T10:00:00.000Z',
     venue: 'College ground',
   }
   const customActivity = studentActivityPostSchema.safeParse(valid)
@@ -37,6 +37,7 @@ test('student activity posts accept custom activities in either supported catego
   assert.equal(studentActivityPostSchema.safeParse({ ...valid, postType: 'practice' }).success, false)
   assert.equal(studentActivityPostSchema.safeParse({ ...valid, activityName: ' ' }).success, false)
   assert.equal(studentActivityPostSchema.safeParse({ ...valid, startsAt: 'not-a-date' }).success, false)
+  assert.equal(studentActivityPostSchema.safeParse({ ...valid, startsAt: '2000-12-10T10:00:00.000Z' }).success, false)
   assert.equal(studentActivityPostSchema.safeParse({ ...valid, venue: '' }).success, false)
   assert.equal(studentActivityPostSchema.safeParse({ ...valid, registrationUrl: 'https://example.com/signup' }).success, true)
   assert.equal(studentActivityPostSchema.safeParse({ ...valid, registrationUrl: 'javascript:alert(1)' }).success, false)

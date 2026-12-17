@@ -288,12 +288,7 @@ def _analyze_evidence(paths: list[str], contents: dict[str, str], languages: obj
     return results
 
 
-def _commit_summary(commits: object) -> dict[str, object]:
-    dates = sorted({str(item.get("commit", {}).get("author", {}).get("date", ""))[:10] for item in commits if isinstance(item, dict) and str(item.get("commit", {}).get("author", {}).get("date", ""))} if isinstance(commits, list) else set())
-    return {"count": len(commits) if isinstance(commits, list) else 0, "days": len(dates), "first_date": dates[0] if dates else None, "last_date": dates[-1] if dates else None}
-
-
-def _repo_analysis(repo_url: str, identity: GithubIdentity) -> tuple[str, dict[str, object], object, list[dict[str, object]], dict[str, object]]:
+def _repo_analysis(repo_url: str, identity: GithubIdentity) -> tuple[str, dict[str, object], object, list[dict[str, object]]]:
     owner, repo, canonical_url = _parse_repo_url(repo_url)
     if not _owner_matches(identity.login, owner):
         raise HTTPException(status_code=403, detail="Repository owner must match your linked GitHub login.")
@@ -307,8 +302,7 @@ def _repo_analysis(repo_url: str, identity: GithubIdentity) -> tuple[str, dict[s
     tree = _github_request(f"{base}/git/trees/HEAD?recursive=1", settings.github_api_token)
     paths = _tree_paths(tree)
     contents = {path: _decode_content(_github_request(f"{base}/contents/{urllib.parse.quote(path, safe='/')}", settings.github_api_token)) for path in _content_paths(paths)}
-    commits = _github_request(f"{base}/commits?author={urllib.parse.quote(identity.login)}&per_page=100", settings.github_api_token)
-    return canonical_url, repo_data, languages, _analyze_evidence(paths, contents, languages), _commit_summary(commits)
+    return canonical_url, repo_data, languages, _analyze_evidence(paths, contents, languages)
 
 
 @router.post("/github/analyze")
@@ -318,12 +312,11 @@ def analyze_github(input: GithubAnalyze, user: User = Depends(current_user), db:
     identity = db.get(GithubIdentity, user.id)
     if identity is None:
         raise HTTPException(status_code=400, detail="Sign in with GitHub first.")
-    canonical_url, _, languages, skills, commits = _repo_analysis(input.repo_url, identity)
-    commit_ready = int(commits["count"]) >= 5 and int(commits["days"]) >= 2
-    eligible = [item["skill"] for item in skills if item["detected"] and item["strength"] == "strong" and commit_ready]
+    canonical_url, _, languages, skills = _repo_analysis(input.repo_url, identity)
+    eligible = [item["skill"] for item in skills if item["detected"] and item["strength"] == "strong"]
     stored = db.scalars(select(Verification).where(Verification.student_id == student_id, Verification.method == "github", Verification.detail == canonical_url)).all()
     verified = [row.skill for row in stored if row.skill]
-    return {"repo_url": canonical_url, "languages": languages, "skills": skills, "commits": commits, "commit_requirement_met": commit_ready, "eligible": eligible, "verified": verified}
+    return {"repo_url": canonical_url, "languages": languages, "skills": skills, "eligible": eligible, "verified": verified}
 
 
 @router.post("/github/verify")
@@ -336,10 +329,9 @@ def verify_github(input: GithubVerify, user: User = Depends(current_user), db: S
     identity = db.get(GithubIdentity, user.id)
     if identity is None:
         raise HTTPException(status_code=400, detail="Sign in with GitHub first.")
-    canonical_url, _, _, skills, commits = _repo_analysis(input.repo_url, identity)
+    canonical_url, _, _, skills = _repo_analysis(input.repo_url, identity)
     skill_result = next(item for item in skills if item["skill"] == skill)
-    commit_ready = int(commits["count"]) >= 5 and int(commits["days"]) >= 2
-    passed = bool(skill_result["strength"] == "strong" and commit_ready)
+    passed = bool(skill_result["strength"] == "strong")
     if passed:
         reused = db.scalar(select(Verification).where(Verification.skill == skill, Verification.detail == canonical_url, Verification.student_id != student_id))
         if reused:
@@ -352,4 +344,4 @@ def verify_github(input: GithubVerify, user: User = Depends(current_user), db: S
         verification.detail = canonical_url
         verification.verified_at = datetime.utcnow()
         db.commit()
-    return {"passed": passed, "skill": skill, "detected": skill_result["detected"], "strength": skill_result["strength"], "evidence": skill_result["evidence"], "commits": commits}
+    return {"passed": passed, "skill": skill, "detected": skill_result["detected"], "strength": skill_result["strength"], "evidence": skill_result["evidence"]}

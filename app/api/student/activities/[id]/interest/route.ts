@@ -32,7 +32,7 @@ export async function POST(
       .query<{ is_creator: boolean }>(`
         SELECT CAST(CASE WHEN created_by_student_id = @studentId THEN 1 ELSE 0 END AS bit) AS is_creator
         FROM student_activity_posts
-        WHERE id = @id AND (post_type = 'casual' OR starts_at >= GETUTCDATE())
+        WHERE id = @id AND is_hidden = 0 AND starts_at >= DATEADD(day, -10, GETUTCDATE())
       `)
     if (!result.recordset[0]) throw new ApiError('Activity not found.', 404)
     if (result.recordset[0].is_creator) throw new ApiError('You created this activity.', 409)

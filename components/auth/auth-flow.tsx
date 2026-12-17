@@ -34,6 +34,7 @@ export function AuthFlow({
   setRegistered,
   initialFaculty,
   onAuthenticated,
+  adminOnly = false,
 }: {
   screen: AuthScreen
   setScreen: (s: AuthScreen) => void
@@ -41,8 +42,9 @@ export function AuthFlow({
   setRegistered: (student: RegisteredStudent | null) => void
   initialFaculty: RegisteredFaculty | null
   onAuthenticated: (profile: AuthProfile, firstLogin: boolean) => void
+  adminOnly?: boolean
 }) {
-  const [persona, setPersona] = useState<Persona>('student')
+  const [persona, setPersona] = useState<Persona>(adminOnly ? 'admin' : 'student')
   const [faculty, setFaculty] = useState<RegisteredFaculty | null>(null)
   useEffect(() => {
     if (initialFaculty) setFaculty(initialFaculty)
@@ -54,14 +56,14 @@ export function AuthFlow({
   if (screen === 'reset') return <Reset setScreen={setScreen} />
   if (screen === 'faculty-register') return <FacultyRegister setScreen={setScreen} setFaculty={setFaculty} />
   if (screen === 'faculty-pending') return <FacultyPending setScreen={setScreen} faculty={faculty} />
-  if (persona === 'admin') return <AdminLogin setScreen={setScreen} onLoggedIn={(profile) => onAuthenticated(profile, false)} onStudentLogin={() => setPersona('student')} onFacultyLogin={() => setPersona('faculty')} />
-  if (persona === 'faculty') return <FacultyLogin setScreen={setScreen} onLoggedIn={(profile) => onAuthenticated(profile, false)} onStudentLogin={() => setPersona('student')} onAdminLogin={() => setPersona('admin')} />
-  return <Login setScreen={setScreen} onAuthenticated={onAuthenticated} onFacultyLogin={() => setPersona('faculty')} onAdminLogin={() => setPersona('admin')} />
+  if (persona === 'admin') return <AdminLogin setScreen={setScreen} onLoggedIn={(profile) => onAuthenticated(profile, false)} />
+  if (persona === 'faculty') return <FacultyLogin setScreen={setScreen} onLoggedIn={(profile) => onAuthenticated(profile, false)} onStudentLogin={() => setPersona('student')} />
+  return <Login setScreen={setScreen} onAuthenticated={onAuthenticated} onFacultyLogin={() => setPersona('faculty')} />
 }
 
 /* ------------------------------ Login ------------------------------ */
 
-function Login({ setScreen, onAuthenticated, onFacultyLogin, onAdminLogin }: { setScreen: (s: AuthScreen) => void; onAuthenticated: (profile: AuthProfile, firstLogin: boolean) => void; onFacultyLogin: () => void; onAdminLogin: () => void }) {
+function Login({ setScreen, onAuthenticated, onFacultyLogin }: { setScreen: (s: AuthScreen) => void; onAuthenticated: (profile: AuthProfile, firstLogin: boolean) => void; onFacultyLogin: () => void }) {
   const [roll, setRoll] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -120,7 +122,6 @@ function Login({ setScreen, onAuthenticated, onFacultyLogin, onAdminLogin }: { s
       </form>
       <div className="mt-3 flex justify-center gap-4 text-xs text-muted-foreground">
         <button type="button" onClick={onFacultyLogin} className="hover:text-primary hover:underline">Faculty sign in</button>
-        <button type="button" onClick={onAdminLogin} className="hover:text-primary hover:underline">Administrator sign in</button>
       </div>
 
       <p className="mt-6 text-center text-sm text-muted-foreground">

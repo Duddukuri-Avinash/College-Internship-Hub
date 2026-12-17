@@ -9,6 +9,7 @@ import { StudentDashboard } from '@/components/student/dashboard'
 import { Discover } from '@/components/student/discover'
 import { StudentHackathons } from '@/components/student/hackathons'
 import { StudentContestsEvents } from '@/components/student/contests-events'
+import { PostContest } from '@/components/student/post-contest'
 import { InternshipDetail } from '@/components/student/internship-detail'
 import { MyInternships } from '@/components/student/my-internships'
 import { Seniors, ExperienceDetail, ShareExperience } from '@/components/student/seniors'
@@ -202,6 +203,7 @@ export function InternHubApp() {
           {view.name === 'discover' && <Discover navigate={navigate} />}
           {view.name === 'hackathons' && <StudentHackathons />}
           {view.name === 'student-events' && <StudentContestsEvents initialTab={view.tab} navigate={navigate} />}
+          {view.name === 'post-contest' && <PostContest navigate={navigate} />}
           {view.name === 'internship' && <InternshipDetail id={view.id} navigate={navigate} />}
           {view.name === 'my-internships' && <MyInternships navigate={navigate} />}
           {view.name === 'seniors' && <Seniors navigate={navigate} />}

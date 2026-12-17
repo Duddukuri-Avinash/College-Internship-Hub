@@ -367,7 +367,7 @@ async function imageText(html: string, pageUrl: URL, deadline: number) {
   return { text: extracted.join('\n'), warning }
 }
 
-async function imageTextFromBuffer(image: Buffer) {
+export async function imageTextFromBuffer(image: Buffer) {
   try {
     const worker = await getOcrWorker()
     const result = await worker.recognize(image)

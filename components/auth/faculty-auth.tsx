@@ -27,7 +27,7 @@ export type RegisteredFaculty = {
 const EMP_ID = /^RVR\d{4}$/i
 const designations = ['Assistant Professor', 'Associate Professor', 'Professor', 'Head of Department', 'Internship Coordinator']
 
-export function FacultyLogin({ setScreen, onLoggedIn, onStudentLogin, onAdminLogin }: { setScreen: (s: AuthScreen) => void; onLoggedIn: (profile: AuthProfile) => void; onStudentLogin: () => void; onAdminLogin: () => void }) {
+export function FacultyLogin({ setScreen, onLoggedIn, onStudentLogin }: { setScreen: (s: AuthScreen) => void; onLoggedIn: (profile: AuthProfile) => void; onStudentLogin: () => void }) {
   const [empId, setEmpId] = useState('')
   const [password, setPassword] = useState('')
   const [errors, setErrors] = useState<{ empId?: string; password?: string; form?: string }>({})
@@ -81,7 +81,6 @@ export function FacultyLogin({ setScreen, onLoggedIn, onStudentLogin, onAdminLog
       </form>
       <div className="mt-3 flex justify-center gap-4 text-xs text-muted-foreground">
         <button type="button" onClick={onStudentLogin} className="hover:text-primary hover:underline">Student sign in</button>
-        <button type="button" onClick={onAdminLogin} className="hover:text-primary hover:underline">Administrator sign in</button>
       </div>
       <p className="mt-6 text-center text-sm text-muted-foreground">
         New faculty member?{' '}

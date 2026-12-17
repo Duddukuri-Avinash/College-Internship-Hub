@@ -24,4 +24,5 @@ export type Hackathon = {
   callToAction: string
   status: HackathonStatus
   createdAt: string
+  attendedCount: number
 }

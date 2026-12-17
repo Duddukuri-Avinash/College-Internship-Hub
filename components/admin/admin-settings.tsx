@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, Info, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -22,27 +22,28 @@ export function Settings() {
   return (
     <>
       <Tabs tabs={TABS} value={tab} onChange={setTab} label="Settings sections" />
-      <UnavailableSettings feature={tab} />
+      {tab === 'General' && <General />}
+      {tab === 'Verification & SLA' && <Sla />}
+      {tab === 'Files & privacy' && <Privacy />}
+      {tab === 'Notifications' && <Templates />}
+      {tab === 'AI & Learning' && <AiLearning />}
+      {tab === 'Support inbox' && <Support />}
     </>
   )
 }
 
-function UnavailableSettings({ feature }: { feature: string }) {
-  return (
-    <Panel title={feature}>
-      <p className="text-sm text-muted-foreground">
-        These controls are disabled because their settings are not yet connected to the student, faculty, or service workflows. No changes will be reported as saved until they can take effect.
-      </p>
-    </Panel>
-  )
-}
-
 function useSave() {
-  const { settings, setSettings, log } = useAdmin()
-  return (next: Partial<PlatformSettings>, label: string) => {
+  const { settings, saveSettings, log } = useAdmin()
+  return async (next: Partial<PlatformSettings>, label: string) => {
+    const updated = { ...settings, ...next }
     const changed = (Object.keys(next) as (keyof PlatformSettings)[]).filter((k) => String(settings[k]) !== String(next[k]))
-    if (changed.length) log(`Updated ${label}`, 'Settings', label, Object.fromEntries(changed.map((k) => [k, String(settings[k])])), Object.fromEntries(changed.map((k) => [k, String(next[k])])))
-    setSettings((s) => ({ ...s, ...next }))
+    if (!changed.length) return
+    try {
+      await saveSettings(next)
+    } catch {
+      return
+    }
+    log(`Updated ${label}`, 'Settings', label, Object.fromEntries(changed.map((k) => [k, String(settings[k])])), Object.fromEntries(changed.map((k) => [k, String(updated[k])])))
     toast.success('Settings saved')
   }
 }
@@ -52,6 +53,9 @@ function General() {
   const save = useSave()
   const [f, setF] = useState({ institution: settings.institution, academicYear: settings.academicYear, sla: String(settings.sla), maxFile: String(settings.maxFile) })
   const [errors, setErrors] = useState<Record<string, string>>({})
+  useEffect(() => {
+    setF({ institution: settings.institution, academicYear: settings.academicYear, sla: String(settings.sla), maxFile: String(settings.maxFile) })
+  }, [settings])
   return (
     <Panel title="Platform settings">
       <form
@@ -83,6 +87,10 @@ function Sla() {
   const [r, setR] = useState(String(settings.reminderDays))
   const [x, setX] = useState(String(settings.escalateDays))
   const [error, setError] = useState('')
+  useEffect(() => {
+    setR(String(settings.reminderDays))
+    setX(String(settings.escalateDays))
+  }, [settings.reminderDays, settings.escalateDays])
   return (
     <Panel title="Verification SLA & escalation" className="max-w-2xl">
       <form
@@ -131,6 +139,12 @@ function Privacy() {
   const [hideCgpa, setHideCgpa] = useState(settings.hideCgpa)
   const [anon, setAnon] = useState(settings.anonymousExperiences)
   const [error, setError] = useState('')
+  useEffect(() => {
+    setTypes(settings.fileTypes)
+    setRetention(String(settings.retentionYears))
+    setHideCgpa(settings.hideCgpa)
+    setAnon(settings.anonymousExperiences)
+  }, [settings])
   return (
     <Panel title="Files, retention & privacy" className="max-w-2xl">
       <form className="flex flex-col gap-5" noValidate onSubmit={(e) => { e.preventDefault(); if (!types.length) return setError('Allow at least one file type.'); setError(''); save({ fileTypes: types, retentionYears: Number(retention), hideCgpa, anonymousExperiences: anon }, 'file & privacy settings') }}>

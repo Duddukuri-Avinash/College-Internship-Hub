@@ -1,13 +1,14 @@
 'use client'
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { CalendarDays, Plus, Save, Users } from 'lucide-react'
+import { CalendarDays, ClipboardCheck, Plus, Save, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { PageHeader, Panel } from '@/components/shared'
+import { HackathonAttendance } from '@/components/faculty/hackathon-attendance'
 import { MAX_HACKATHON_IMAGE_SIZE_BYTES } from '@/lib/hackathon-image'
 import type { Hackathon, HackathonStatus } from '@/lib/hackathons'
 
@@ -92,11 +93,14 @@ function dateLabel(value: string) {
 
 export function FacultyHackathons() {
   const [hackathons, setHackathons] = useState<Hackathon[]>([])
+  const [attendanceHackathon, setAttendanceHackathon] = useState<Hackathon | null>(null)
   const [form, setForm] = useState<HackathonForm>(emptyForm)
   const backgroundImageInput = useRef<HTMLInputElement>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const today = new Date().toISOString().slice(0, 10)
 
   useEffect(() => {
     let active = true
@@ -165,6 +169,29 @@ export function FacultyHackathons() {
     setEditingId(null)
     setForm(emptyForm)
     if (backgroundImageInput.current) backgroundImageInput.current.value = ''
+  }
+
+  async function deleteHackathon(hackathon: Hackathon) {
+    if (!window.confirm(`Delete "${hackathon.title}"? This action cannot be undone.`)) return
+    setDeletingId(hackathon.id)
+    try {
+      const response = await fetch(`/api/faculty/hackathons?id=${encodeURIComponent(hackathon.id)}`, {
+        method: 'DELETE',
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error ?? 'Unable to delete the hackathon.')
+      setHackathons((current) => current.filter((item) => item.id !== hackathon.id))
+      if (editingId === hackathon.id) cancelEdit()
+      toast.success('Hackathon deleted.')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to delete the hackathon.')
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  if (attendanceHackathon) {
+    return <HackathonAttendance hackathon={attendanceHackathon} onBack={() => setAttendanceHackathon(null)} />
   }
 
   return (
@@ -317,7 +344,27 @@ export function FacultyHackathons() {
                     <CalendarDays className="size-4" aria-hidden="true" /> {dateLabel(hackathon.eventDate)} · {hackathon.venue}
                   </p>
                 </div>
-                <Button type="button" variant="outline" onClick={() => edit(hackathon)}>Edit</Button>
+                <div className="flex shrink-0 items-center gap-2">
+                  {hackathon.status === 'Published' && (
+                    <Button type="button" variant="outline" onClick={() => setAttendanceHackathon(hackathon)}>
+                      <ClipboardCheck aria-hidden="true" />
+                      {hackathon.eventDate > today ? 'Preview attendance' : 'Record attendance'}
+                    </Button>
+                  )}
+                  <Button type="button" variant="outline" disabled={deletingId === hackathon.id} onClick={() => edit(hackathon)}>
+                    Edit
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="text-destructive hover:text-destructive"
+                    disabled={saving || deletingId !== null}
+                    onClick={() => { void deleteHackathon(hackathon) }}
+                  >
+                    <Trash2 aria-hidden="true" />
+                    {deletingId === hackathon.id ? 'Deleting…' : 'Delete'}
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>

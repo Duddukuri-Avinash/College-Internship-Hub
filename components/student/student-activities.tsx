@@ -1,11 +1,13 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import {
   CalendarDays,
   Check,
+  ClipboardCheck,
   Dumbbell,
   ExternalLink,
+  Flag,
   Mail,
   MapPin,
   Music2,
@@ -19,17 +21,23 @@ import {
 import { toast } from 'sonner'
 
 import { Modal, Panel } from '@/components/shared'
+import { EventAttendanceRoster } from '@/components/shared/event-attendance-roster'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import type { View } from '@/components/app-shell'
 import { useStudentAccount } from '@/components/student/student-account-provider'
+import { activityReportReasons, type ActivityReportReason } from '@/lib/student-activity-moderation'
+import { Badge } from '@/components/ui/badge'
 import {
+  DEFAULT_STUDENT_ACTIVITY_IMAGES,
   DEFAULT_STUDENT_ACTIVITIES,
   MAX_STUDENT_ACTIVITY_POSTER_SIZE_BYTES,
   type StudentActivityCategory,
   type StudentActivityPostType,
 } from '@/lib/student-activities'
-import { normalizeRegistrationUrl } from '@/lib/student-event-posts'
+import { isEventExpired, normalizeRegistrationUrl } from '@/lib/student-event-posts'
+import { localDateTimeInputValue } from '@/lib/local-date-input'
 
 type InterestedStudent = {
   name: string
@@ -54,7 +62,9 @@ type StudentActivityPost = {
   posterUrl: string | null
   createdAt: string
   interestedCount: number
+  attendedCount: number
   isInterested: boolean
+  isReported: boolean
   isCreator: boolean
   interestedStudents?: InterestedStudent[]
 }
@@ -85,14 +95,6 @@ const EMPTY_FORM: ActivityForm = {
   shareContactEmail: false,
 }
 
-const DEFAULT_ACTIVITY_IMAGES: Record<string, string> = {
-  'sports:cricket': '/cricket-default.webp',
-  'sports:kabaddi': '/kabaddi-default.webp',
-  'sports:volleyball': '/volleyball-default.webp',
-  'cultural:singing': '/singing-default.webp',
-  'cultural:dancing': '/dancing-default.webp',
-}
-
 function localDateTimeValue(value: string) {
   const date = new Date(value)
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
@@ -112,10 +114,19 @@ export function StudentActivities({
   category,
   search,
   navigate,
+  onOpenAttendance,
 }: {
   category: StudentActivityCategory
   search: string
   navigate: (view: View) => void
+  onOpenAttendance: (post: {
+    id: string
+    title: string
+    activityName: string
+    startsAt: string
+    venue: string
+    attendedCount: number
+  }) => void
 }) {
   const { account, loading: accountLoading } = useStudentAccount()
   const [posts, setPosts] = useState<StudentActivityPost[]>([])
@@ -127,6 +138,10 @@ export function StudentActivities({
   const [existingPosterUrl, setExistingPosterUrl] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [busyPostId, setBusyPostId] = useState<string | null>(null)
+  const [reportPost, setReportPost] = useState<StudentActivityPost | null>(null)
+  const [reportReason, setReportReason] = useState<ActivityReportReason>(activityReportReasons[0])
+  const [reportDetails, setReportDetails] = useState('')
+  const [reportSubmitting, setReportSubmitting] = useState(false)
 
   async function loadPosts() {
     const response = await fetch('/api/student/activities', { cache: 'no-store' })
@@ -162,6 +177,14 @@ export function StudentActivities({
       const matchesQuery = !query || [post.activityName, post.title, post.description, post.venue]
         .some((value) => value.toLocaleLowerCase().includes(query))
       return matchesCategory && matchesQuery
+    }).sort((a, b) => {
+      const aCompleted = isEventExpired(a.startsAt)
+      const bCompleted = isEventExpired(b.startsAt)
+      if (aCompleted !== bCompleted) return aCompleted ? 1 : -1
+
+      const aTime = Date.parse(a.startsAt)
+      const bTime = Date.parse(b.startsAt)
+      return aCompleted ? bTime - aTime : aTime - bTime
     })
   }, [posts, search, category])
 
@@ -212,6 +235,10 @@ export function StudentActivities({
   async function submitPost() {
     if (!form.activityName.trim() || !form.title.trim() || !form.description.trim() || !form.startsAt || !form.venue.trim()) {
       toast.error('Complete the activity, title, description, date, and venue.')
+      return
+    }
+    if (new Date(form.startsAt).getTime() < Date.now()) {
+      toast.error('Choose the current date and time or a future one.')
       return
     }
     const registrationUrl = normalizeRegistrationUrl(form.registrationUrl)
@@ -294,6 +321,28 @@ export function StudentActivities({
     }
   }
 
+  async function submitReport() {
+    if (!reportPost) return
+    setReportSubmitting(true)
+    try {
+      const response = await fetch(`/api/student/activities/${reportPost.id}/report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reportReason, details: reportDetails }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error ?? 'Unable to submit this report.')
+      setPosts((current) => current.map((post) => post.id === reportPost.id ? { ...post, isReported: true } : post))
+      setReportPost(null)
+      setReportDetails('')
+      toast.success('Report submitted for administrator review.')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to submit this report.')
+    } finally {
+      setReportSubmitting(false)
+    }
+  }
+
   return (
     <section className="mb-8 space-y-4" aria-labelledby="student-activities-heading">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -322,31 +371,46 @@ export function StudentActivities({
         <p className="py-6 text-center text-sm text-muted-foreground" role="status">Loading activities…</p>
       ) : visiblePosts.length ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {visiblePosts.map((post) => {
+          {visiblePosts.map((post, index) => {
             const ActivityIcon = post.category === 'sports' ? Dumbbell : Music2
-            const defaultPosterUrl = DEFAULT_ACTIVITY_IMAGES[
+            const expired = isEventExpired(post.startsAt)
+            const previousExpired = index > 0 ? isEventExpired(visiblePosts[index - 1].startsAt) : null
+            const defaultPosterUrl = DEFAULT_STUDENT_ACTIVITY_IMAGES[
               `${post.category}:${post.activityName.trim().toLocaleLowerCase()}`
             ]
             return (
-              <Panel key={post.id} className="overflow-hidden p-0">
+              <Fragment key={post.id}>
+                {expired !== previousExpired && (
+                  <h3 className="col-span-full mt-2 border-b pb-2 text-lg font-semibold first:mt-0">
+                    {expired ? 'Completed activities' : 'Upcoming activities'}
+                  </h3>
+                )}
+                <Panel className={`overflow-hidden p-0 ${expired ? 'bg-muted/60' : ''}`}>
                 {post.posterUrl ? (
-                  <img
-                    src={post.posterUrl}
-                    alt={`${post.title} activity poster`}
-                    className="block h-48 w-full bg-muted object-cover"
-                  />
+                  <div className={`relative ${expired ? 'grayscale' : ''}`}>
+                    {expired && <Badge variant="secondary" className="absolute left-3 top-3 z-10">Completed</Badge>}
+                    <img
+                      src={post.posterUrl}
+                      alt={`${post.title} activity poster`}
+                      className="block h-48 w-full bg-muted object-cover"
+                    />
+                  </div>
                 ) : defaultPosterUrl ? (
-                  <img
-                    src={defaultPosterUrl}
-                    alt={`${post.activityName} match`}
-                    className="block h-48 w-full bg-muted object-cover"
-                  />
+                  <div className={`relative ${expired ? 'grayscale' : ''}`}>
+                    {expired && <Badge variant="secondary" className="absolute left-3 top-3 z-10">Completed</Badge>}
+                    <img
+                      src={defaultPosterUrl}
+                      alt={`${post.activityName} match`}
+                      className="block h-48 w-full bg-muted object-cover"
+                    />
+                  </div>
                 ) : (
                   <div
                     role="img"
                     aria-label={`${post.activityName} default activity poster`}
-                    className={`flex h-40 items-center justify-center ${post.category === 'sports' ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-200' : 'bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-950/40 dark:text-fuchsia-200'}`}
+                    className={`relative flex h-40 items-center justify-center ${post.category === 'sports' ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-200' : 'bg-fuchsia-50 text-fuchsia-700 dark:bg-fuchsia-950/40 dark:text-fuchsia-200'} ${expired ? 'grayscale' : ''}`}
                   >
+                    {expired && <Badge variant="secondary" className="absolute left-3 top-3 z-10">Completed</Badge>}
                     <div className="flex flex-col items-center gap-2">
                       <ActivityIcon className="size-12" aria-hidden="true" />
                       <span className="text-sm font-semibold">{post.activityName}</span>
@@ -354,6 +418,7 @@ export function StudentActivities({
                   </div>
                 )}
                 <article className="flex flex-col gap-3 p-4">
+                  {expired && !post.posterUrl && !defaultPosterUrl && <Badge variant="secondary" className="w-fit">Completed</Badge>}
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-medium capitalize text-secondary-foreground">{post.category}</span>
                     <span className="rounded-full border px-2.5 py-1 text-xs font-medium">{post.postType === 'scheduled' ? 'Scheduled event' : 'Casual meetup'}</span>
@@ -366,7 +431,7 @@ export function StudentActivities({
                   <div className="space-y-2 text-sm text-muted-foreground">
                     <p className="flex items-start gap-2"><CalendarDays className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{formatActivityDate(post.startsAt)}</p>
                     <p className="flex items-start gap-2"><MapPin className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{post.venue}</p>
-                    {post.registrationUrl && (
+                    {post.registrationUrl && !expired && (
                       <a
                         className="flex w-fit items-center gap-2 text-primary hover:underline"
                         href={post.registrationUrl}
@@ -376,6 +441,7 @@ export function StudentActivities({
                         <ExternalLink className="size-4" aria-hidden="true" /> Registration link
                       </a>
                     )}
+                    {post.registrationUrl && expired && <p>Registration closed</p>}
                     <p>Posted by {post.organizerName}</p>
                     {post.contactEmail && (
                       <a className="flex w-fit items-center gap-2 text-primary hover:underline" href={`mailto:${post.contactEmail}`}>
@@ -384,7 +450,7 @@ export function StudentActivities({
                     )}
                     {post.contactPhone && (
                       <a className="flex w-fit items-center gap-2 text-primary hover:underline" href={`tel:${post.contactPhone}`}>
-                        <Phone className="size-4" aria-hidden="true" /> Call organizer
+                        <Phone className="size-4" aria-hidden="true" /> {post.contactPhone}
                       </a>
                     )}
                     {post.isInterested && !post.contactEmail && !post.contactPhone && (
@@ -410,6 +476,18 @@ export function StudentActivities({
                       ) : <p className="mt-2 text-muted-foreground">No one has expressed interest yet.</p>}
                     </details>
                   )}
+                  {post.isCreator && post.postType === 'scheduled' && Date.parse(post.startsAt) <= Date.now() && (
+                    <Button type="button" variant="outline" size="sm" onClick={() => onOpenAttendance({
+                      id: post.id,
+                      title: post.title,
+                      activityName: post.activityName,
+                      startsAt: post.startsAt,
+                      venue: post.venue,
+                      attendedCount: post.attendedCount,
+                    })}>
+                      <ClipboardCheck aria-hidden="true" /> Record participation
+                    </Button>
+                  )}
                   <div className="mt-auto flex flex-wrap gap-2 pt-1">
                     {post.isCreator ? (
                       <>
@@ -426,19 +504,31 @@ export function StudentActivities({
                         </Button>
                       </>
                     ) : (
-                      <Button
-                        variant={post.isInterested ? 'outline' : 'default'}
-                        size="sm"
-                        disabled={busyPostId === post.id}
-                        onClick={() => { void toggleInterest(post) }}
-                      >
-                        {post.isInterested ? <Check aria-hidden="true" /> : <Users aria-hidden="true" />}
-                        {post.isInterested ? 'Interested' : "I'm interested"}
-                      </Button>
+                      <>
+                        <Button
+                          variant={post.isInterested ? 'outline' : 'default'}
+                          size="sm"
+                          disabled={expired || busyPostId === post.id}
+                          onClick={() => { void toggleInterest(post) }}
+                        >
+                          {post.isInterested ? <Check aria-hidden="true" /> : <Users aria-hidden="true" />}
+                          {post.isInterested ? 'Interested' : "I'm interested"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={post.isReported || reportSubmitting}
+                          onClick={() => { setReportReason(activityReportReasons[0]); setReportDetails(''); setReportPost(post) }}
+                        >
+                          <Flag aria-hidden="true" />
+                          {post.isReported ? 'Reported' : 'Report'}
+                        </Button>
+                      </>
                     )}
                   </div>
                 </article>
-              </Panel>
+                </Panel>
+              </Fragment>
             )
           })}
         </div>
@@ -529,6 +619,7 @@ export function StudentActivities({
               Date and time
               <Input
                 type="datetime-local"
+                min={localDateTimeInputValue()}
                 value={form.startsAt}
                 onChange={(event) => setForm((current) => ({ ...current, startsAt: event.target.value }))}
                 required
@@ -595,6 +686,49 @@ export function StudentActivities({
           {!poster && !existingPosterUrl && (
             <p className="text-xs text-muted-foreground">Without a poster, the activity card uses an illustration for Sports or Cultural.</p>
           )}
+        </div>
+      </Modal>
+      <Modal
+        open={reportPost !== null}
+        onClose={() => {
+          if (reportSubmitting) return
+          setReportPost(null)
+          setReportDetails('')
+        }}
+        title="Report activity"
+        description="Reports are reviewed by an administrator. The activity will stay visible unless it is removed."
+        footer={
+          <>
+            <Button variant="outline" disabled={reportSubmitting} onClick={() => setReportPost(null)}>Cancel</Button>
+            <Button
+              disabled={reportSubmitting || (reportReason === 'Other' && reportDetails.trim().length < 5)}
+              onClick={() => { void submitReport() }}
+            >
+              {reportSubmitting ? 'Submitting…' : 'Submit report'}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Reason
+            <select
+              className="h-10 rounded-lg border border-input bg-background px-3 text-sm"
+              value={reportReason}
+              onChange={(event) => setReportReason(event.target.value as ActivityReportReason)}
+            >
+              {activityReportReasons.map((reason) => <option key={reason}>{reason}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Details {reportReason === 'Other' ? '(required)' : '(optional)'}
+            <Textarea
+              value={reportDetails}
+              maxLength={1000}
+              onChange={(event) => setReportDetails(event.target.value)}
+              placeholder="Add context to help the administrator review this report."
+            />
+          </label>
         </div>
       </Modal>
     </section>

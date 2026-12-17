@@ -24,8 +24,8 @@ export async function GET(
       .input('id', sql.Int, id)
       .query<{ poster_image: Buffer | null }>(`
         SELECT poster_image
-        FROM student_event_posts
-        WHERE id = @id
+        FROM student_contest_posts
+        WHERE id = @id AND is_hidden = 0
       `)
     const poster = result.recordset[0]?.poster_image
     if (!poster) throw new ApiError('Poster not found.', 404)

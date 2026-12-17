@@ -18,6 +18,14 @@ export const DEFAULT_STUDENT_ACTIVITIES = {
   cultural: ['Singing', 'Dancing'],
 } as const
 
+export const DEFAULT_STUDENT_ACTIVITY_IMAGES: Record<string, string> = {
+  'sports:cricket': '/cricket-default.webp',
+  'sports:kabaddi': '/kabaddi-default.webp',
+  'sports:volleyball': '/volleyball-default.webp',
+  'cultural:singing': '/singing-default.webp',
+  'cultural:dancing': '/dancing-default.webp',
+}
+
 export const studentActivityInterestsSchema = z.object({
   categories: z.array(z.enum(STUDENT_ACTIVITY_CATEGORIES)).max(2).default([]),
   activityNames: z.array(z.string().trim().min(1).max(80)).max(50).default([]),
@@ -40,7 +48,8 @@ export const studentActivityPostSchema = z.object({
   title: z.string().trim().min(1).max(180),
   postType: z.enum(STUDENT_ACTIVITY_POST_TYPES),
   description: z.string().trim().min(1).max(2000),
-  startsAt: z.string().datetime(),
+  startsAt: z.string().datetime()
+    .refine((value) => new Date(value).getTime() >= Date.now(), 'Activity date and time cannot be in the past.'),
   venue: z.string().trim().min(1).max(250),
   registrationUrl: z.string().trim().max(2048).nullable().optional().default(null)
     .refine((value) => value === null || value === '' || normalizeRegistrationUrl(value) !== null)

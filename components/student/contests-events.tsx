@@ -1,27 +1,39 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
-import { Dumbbell, ExternalLink, Globe2, Music2, Plus, Search, Trophy, UploadCloud } from 'lucide-react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { ArrowLeft, ClipboardCheck, Dumbbell, ExternalLink, Flag, Globe2, Music2, Plus, Search, Trophy, UserRound } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Modal, PageHeader, Panel } from '@/components/shared'
-import { BranchMultiSelect } from '@/components/shared/branch-multi-select'
+import { EventAttendanceRoster } from '@/components/shared/event-attendance-roster'
+import { Badge } from '@/components/ui/badge'
+import { Textarea } from '@/components/ui/textarea'
 import { StudentActivities } from '@/components/student/student-activities'
 import type { View } from '@/components/app-shell'
 import type { StudentContestsEventsTab } from '@/lib/student-activities'
-import type { StudentEventPostKind } from '@/lib/student-event-posts'
+import { isEventExpired, type StudentEventPostKind } from '@/lib/student-event-posts'
+import { activityReportReasons, type ActivityReportReason } from '@/lib/student-activity-moderation'
 
 type StudentEventPost = {
   id: string
   type: StudentEventPostKind
   title: string
+  rounds: string | null
+  prizes: string | null
+  venue: string | null
+  teamSize: string | null
+  organizerName: string | null
+  eventDate: string | null
   registrationUrl: string | null
   posterUrl: string | null
   branchCodes: string[]
   otherCollegesCanParticipate: boolean
   createdAt: string
+  attendedCount: number
+  isCreator: boolean
+  isReported: boolean
 }
 
 type StudentEventFeedResponse = {
@@ -29,7 +41,45 @@ type StudentEventFeedResponse = {
   canPost: boolean
 }
 
-const MAX_POSTER_SIZE = 5 * 1024 * 1024
+const prizeMedals = ['🥇', '🥈', '🥉']
+
+function parseContestRounds(value: string) {
+  const rounds: Array<{ heading: string; details: string[] }> = []
+  for (const line of value.split(/\r?\n/).map((part) => part.trim()).filter(Boolean)) {
+    const heading = line.match(/^(Round\s+\d+)(?:\s*[–-]\s*(.*))?$/i)
+    if (heading) {
+      rounds.push({
+        heading: heading[2] ? `${heading[1]} – ${heading[2].trim()}` : heading[1],
+        details: [],
+      })
+    } else if (rounds.length) {
+      rounds[rounds.length - 1].details.push(line)
+    } else {
+      rounds.push({ heading: '', details: [line] })
+    }
+  }
+  return rounds
+}
+
+function TeamMemberIcons({ teamSize }: { teamSize: string }) {
+  const memberCount = Number(teamSize.match(/\d+/)?.[0])
+  if (!Number.isFinite(memberCount) || memberCount < 1) {
+    return <span className="inline-flex items-center gap-2"><span aria-hidden="true">👥</span><span>Team size: {teamSize}</span></span>
+  }
+
+  return (
+    <span className="inline-flex items-center gap-2">
+      <span className="inline-flex items-center" aria-hidden="true">
+        <span>👥</span>
+        {Array.from({ length: Math.min(Math.max(memberCount - 2, 0), 6) }, (_, index) => (
+          <UserRound key={index} className="-ml-1 first:ml-0 size-4" />
+        ))}
+        {memberCount > 8 && <span className="ml-1 text-xs">+{memberCount - 8}</span>}
+      </span>
+      <span>Team size: {teamSize}</span>
+    </span>
+  )
+}
 
 export function StudentContestsEvents({
   initialTab = 'contest',
@@ -43,13 +93,19 @@ export function StudentContestsEvents({
   const [activeTab, setActiveTab] = useState<StudentContestsEventsTab>(initialTab)
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
-  const [postOpen, setPostOpen] = useState(false)
-  const [title, setTitle] = useState('')
-  const [registrationUrl, setRegistrationUrl] = useState('')
-  const [selectedBranches, setSelectedBranches] = useState<string[]>([])
-  const [otherCollegesCanParticipate, setOtherCollegesCanParticipate] = useState(false)
-  const [poster, setPoster] = useState<File | null>(null)
-  const [submitting, setSubmitting] = useState(false)
+  const [reportPost, setReportPost] = useState<StudentEventPost | null>(null)
+  const [reportReason, setReportReason] = useState<ActivityReportReason>(activityReportReasons[0])
+  const [reportDetails, setReportDetails] = useState('')
+  const [reportSubmitting, setReportSubmitting] = useState(false)
+  const [attendancePost, setAttendancePost] = useState<StudentEventPost | null>(null)
+  const [activityAttendancePost, setActivityAttendancePost] = useState<{
+    id: string
+    title: string
+    activityName: string
+    startsAt: string
+    venue: string
+    attendedCount: number
+  } | null>(null)
 
   async function loadPosts() {
     const response = await fetch('/api/student/events', { cache: 'no-store' })
@@ -89,74 +145,97 @@ export function StudentContestsEvents({
 
   const visiblePosts = useMemo(() => {
     const query = search.trim().toLocaleLowerCase()
-    return posts.filter((post) => !query || post.title.toLocaleLowerCase().includes(query))
+    return posts
+      .filter((post) => !query || post.title.toLocaleLowerCase().includes(query))
+      .sort((a, b) => {
+        const aCompleted = isEventExpired(a.eventDate)
+        const bCompleted = isEventExpired(b.eventDate)
+        if (aCompleted !== bCompleted) return aCompleted ? 1 : -1
+
+        const aDate = a.eventDate ? new Date(`${a.eventDate}T00:00:00`).getTime() : Number.POSITIVE_INFINITY
+        const bDate = b.eventDate ? new Date(`${b.eventDate}T00:00:00`).getTime() : Number.POSITIVE_INFINITY
+        return aCompleted ? bDate - aDate : aDate - bDate
+      })
   }, [posts, search])
 
-  function resetForm() {
-    setTitle('')
-    setRegistrationUrl('')
-    setSelectedBranches([])
-    setOtherCollegesCanParticipate(false)
-    setPoster(null)
-  }
-
-  function choosePoster(file: File | undefined) {
-    if (!file) return
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      toast.error('Choose a PNG, JPEG, or WebP poster image.')
-      return
-    }
-    if (file.size > MAX_POSTER_SIZE) {
-      toast.error('The poster must be 5 MB or smaller.')
-      return
-    }
-    setPoster(file)
-  }
-
-  async function submitPost() {
-    if (!title.trim()) {
-      toast.error('Enter a title for the poster.')
-      return
-    }
-    if (selectedBranches.length === 0) {
-      toast.error('Select at least one participating branch.')
-      return
-    }
-    if (!poster) {
-      toast.error('Upload the poster image.')
-      return
-    }
-
-    setSubmitting(true)
+  async function submitReport() {
+    if (!reportPost) return
+    setReportSubmitting(true)
     try {
-      const formData = new FormData()
-      formData.set('post', JSON.stringify({
-        type: 'contest',
-        title: title.trim(),
-        registrationUrl: registrationUrl.trim() || null,
-        branchCodes: selectedBranches,
-        otherCollegesCanParticipate,
-      }))
-      formData.set('poster', poster)
-      const response = await fetch('/api/student/events', { method: 'POST', body: formData })
+      const response = await fetch(`/api/student/events/${reportPost.id}/report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reportReason, details: reportDetails }),
+      })
       const result = await response.json()
-      if (!response.ok) throw new Error(result.error ?? 'Unable to post this item.')
-      setPostOpen(false)
-      resetForm()
-      toast.success('Contest posted successfully.')
-      if (!result.registrationUrl) {
-        toast.warning('No registration link was detected, so this post has no Register Now button.')
-      }
-      try {
-        await loadPosts()
-      } catch (error) {
-        toast.error(error instanceof Error ? `Posted, but could not refresh the list: ${error.message}` : 'Posted, but could not refresh the list.')
-      }
+      if (!response.ok) throw new Error(result.error ?? 'Unable to submit this report.')
+      setPosts((current) => current.map((post) => post.id === reportPost.id ? { ...post, isReported: true } : post))
+      setReportPost(null)
+      setReportDetails('')
+      toast.success('Report submitted for administrator review.')
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Unable to post this item.')
+      toast.error(error instanceof Error ? error.message : 'Unable to submit this report.')
     } finally {
-      setSubmitting(false)
+      setReportSubmitting(false)
     }
+  }
+
+  if (attendancePost) {
+    return (
+      <div className="flex flex-col gap-5">
+        <PageHeader
+          title="Contest participation"
+          description={attendancePost.title}
+          actions={
+            <Button type="button" variant="outline" onClick={() => setAttendancePost(null)}>
+              <ArrowLeft /> Back to contests
+            </Button>
+          }
+        />
+        {attendancePost.eventDate && (
+          <p className="text-sm text-muted-foreground">
+            {new Date(`${attendancePost.eventDate}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
+          </p>
+        )}
+        <Panel>
+          <EventAttendanceRoster
+            endpoint={`/api/student/events/${attendancePost.id}/attendance`}
+            attendedCount={attendancePost.attendedCount}
+          />
+        </Panel>
+      </div>
+    )
+  }
+
+  if (activityAttendancePost) {
+    return (
+      <div className="flex flex-col gap-5">
+        <PageHeader
+          title="Activity participation"
+          description={`${activityAttendancePost.title} · ${activityAttendancePost.activityName}`}
+          actions={
+            <Button type="button" variant="outline" onClick={() => setActivityAttendancePost(null)}>
+              <ArrowLeft /> Back to activities
+            </Button>
+          }
+        />
+        <p className="text-sm text-muted-foreground">
+          {new Date(activityAttendancePost.startsAt).toLocaleString('en-IN', {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+          })} · {activityAttendancePost.venue}
+        </p>
+        <Panel>
+          <EventAttendanceRoster
+            endpoint={`/api/student/activities/${activityAttendancePost.id}/attendance`}
+            attendedCount={activityAttendancePost.attendedCount}
+          />
+        </Panel>
+      </div>
+    )
   }
 
   const searchLabel = activeTab === 'contest' ? 'contests' : `${activeTab} activities`
@@ -210,26 +289,93 @@ export function StudentContestsEvents({
                 <h2 className="text-xl font-semibold">Contests</h2>
                 <p className="mt-1 text-sm text-muted-foreground">Discover contests shared with your college.</p>
               </div>
-              {canPost && <Button onClick={() => setPostOpen(true)}><Plus aria-hidden="true" /> Post contest</Button>}
+              {canPost && <Button onClick={() => navigate({ name: 'post-contest' })}><Plus aria-hidden="true" /> Post contest</Button>}
             </div>
             {loading ? (
               <p className="py-8 text-center text-sm text-muted-foreground" role="status">Loading contests…</p>
             ) : visiblePosts.length ? (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {visiblePosts.map((post) => (
-                <Panel key={post.id} className="overflow-hidden p-0">
+              {visiblePosts.map((post, index) => {
+                const completed = isEventExpired(post.eventDate)
+                const previousCompleted = index > 0 ? isEventExpired(visiblePosts[index - 1].eventDate) : null
+                return (
+                <Fragment key={post.id}>
+                  {completed !== previousCompleted && (
+                    <h3 className="col-span-full mt-2 border-b pb-2 text-lg font-semibold first:mt-0">
+                      {completed ? 'Completed contests' : 'Upcoming contests'}
+                    </h3>
+                  )}
+                  <Panel
+                    className={`overflow-hidden p-0 ${completed ? 'bg-muted/60' : ''}`}
+                  >
                   {post.posterUrl && (
-                    <div className="flex w-full items-center justify-center bg-muted p-2">
+                    <div className={`relative flex w-full items-center justify-center bg-muted p-2 ${isEventExpired(post.eventDate) ? 'grayscale' : ''}`}>
+                      {isEventExpired(post.eventDate) && (
+                        <Badge variant="secondary" className="absolute left-4 top-4 z-10">Ended</Badge>
+                      )}
                       <img
                         src={post.posterUrl}
                         alt={`${post.title} poster`}
-                        className="block h-auto max-h-[75vh] w-auto max-w-full object-contain"
+                        className={`block h-auto max-h-[75vh] w-auto max-w-full object-contain ${isEventExpired(post.eventDate) ? 'blur-[1px]' : ''}`}
                       />
                     </div>
                   )}
-                  <article className="flex flex-col gap-3 p-4">
+                  <article className={`flex flex-col gap-3 p-4 ${isEventExpired(post.eventDate) ? 'bg-muted/50 grayscale' : ''}`}>
+                    {isEventExpired(post.eventDate) && !post.posterUrl && (
+                      <Badge variant="secondary" className="w-fit">Ended</Badge>
+                    )}
                     <h2 className="text-lg font-semibold">{post.title}</h2>
-                    {post.registrationUrl && (
+                    {post.organizerName && <p className="text-sm font-medium text-primary">{post.organizerName}</p>}
+                    {post.eventDate && (
+                      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <img src="/contest-calendar.svg" alt="" className="size-5 shrink-0" aria-hidden="true" />
+                        <span>Event date: {new Date(`${post.eventDate}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</span>
+                      </p>
+                    )}
+                    {post.venue && (
+                      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <span className="shrink-0" aria-hidden="true">📍</span>
+                        <span>Venue: {post.venue}</span>
+                      </p>
+                    )}
+                    {post.teamSize && (
+                      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <TeamMemberIcons teamSize={post.teamSize} />
+                      </p>
+                    )}
+                    {post.rounds && (
+                      <div>
+                        <p className="text-sm font-semibold">Rounds</p>
+                        <ul className="mt-1 space-y-2 text-sm text-muted-foreground">
+                          {parseContestRounds(post.rounds).map((round, index) => (
+                            <li key={`${index}-${round.heading}`}>
+                              {round.heading ? (
+                                <p className="flex gap-2">
+                                  <span aria-hidden="true">🔹</span>
+                                  <span className="font-medium text-foreground">{round.heading}</span>
+                                </p>
+                              ) : null}
+                              {round.details.length > 0 && (
+                                <p className="ml-6 whitespace-pre-line">{round.details.join('\n')}</p>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {post.prizes && (
+                      <div>
+                        <p className="flex items-center gap-2 text-sm font-semibold"><Trophy className="size-4" aria-hidden="true" />Prizes</p>
+                        <ul className="mt-1 space-y-1 text-sm text-muted-foreground">
+                          {post.prizes.split(/\r?\n/).filter((prize) => prize.trim()).map((prize, index) => (
+                            <li key={`${index}-${prize}`} className="flex gap-2">
+                              <span aria-hidden="true">{prizeMedals[index] ?? '🏆'}</span><span>{prize.trim()}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {post.registrationUrl && !isEventExpired(post.eventDate) && (
                       <a
                         className="inline-flex h-9 w-fit items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
                         href={post.registrationUrl}
@@ -238,6 +384,9 @@ export function StudentContestsEvents({
                       >
                         Register now <ExternalLink className="size-4" aria-hidden="true" />
                       </a>
+                    )}
+                    {post.registrationUrl && isEventExpired(post.eventDate) && (
+                      <p className="text-sm text-muted-foreground">Registration closed</p>
                     )}
                     <p className="text-xs text-muted-foreground">
                       Posted {new Date(post.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
@@ -252,9 +401,33 @@ export function StudentContestsEvents({
                         <Globe2 className="size-4" aria-hidden="true" /> Other colleges can participate
                       </p>
                     )}
+                    {post.isCreator && post.eventDate && new Date(`${post.eventDate}T00:00:00`).getTime() <= Date.now() && (
+                      <Button type="button" variant="outline" size="sm" onClick={() => setAttendancePost(post)}>
+                        <ClipboardCheck aria-hidden="true" /> Record participation
+                      </Button>
+                    )}
+                    {!post.isCreator && (
+                      <div className="flex justify-end border-t pt-3">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={post.isReported || reportSubmitting}
+                          onClick={() => {
+                            setReportReason(activityReportReasons[0])
+                            setReportDetails('')
+                            setReportPost(post)
+                          }}
+                        >
+                          <Flag aria-hidden="true" />
+                          {post.isReported ? 'Reported' : 'Report'}
+                        </Button>
+                      </div>
+                    )}
                   </article>
-                </Panel>
-              ))}
+                  </Panel>
+                </Fragment>
+                )
+              })}
             </div>
             ) : (
               <Panel>
@@ -268,82 +441,55 @@ export function StudentContestsEvents({
             )}
           </section>
         ) : (
-          <StudentActivities category={activeTab} search={search} navigate={navigate} />
+          <StudentActivities
+            category={activeTab}
+            search={search}
+            navigate={navigate}
+            onOpenAttendance={setActivityAttendancePost}
+          />
         )}
       </div>
 
       <Modal
-        open={postOpen}
+        open={reportPost !== null}
         onClose={() => {
-          if (submitting) return
-          setPostOpen(false)
-          resetForm()
+          if (reportSubmitting) return
+          setReportPost(null)
+          setReportDetails('')
         }}
-        title="Post a contest"
-        description="Add a title and poster, then choose which branches can participate."
+        title="Report contest or event"
+        description="Reports are reviewed by an administrator. The post stays visible unless it is removed."
         footer={
           <>
-            <Button variant="outline" disabled={submitting} onClick={() => { setPostOpen(false); resetForm() }}>Cancel</Button>
-            <Button disabled={submitting} onClick={() => { void submitPost() }}>
-              {submitting ? 'Posting…' : 'Post contest'}
+            <Button variant="outline" disabled={reportSubmitting} onClick={() => setReportPost(null)}>Cancel</Button>
+            <Button
+              disabled={reportSubmitting || (reportReason === 'Other' && reportDetails.trim().length < 5)}
+              onClick={() => { void submitReport() }}
+            >
+              {reportSubmitting ? 'Submitting…' : 'Submit report'}
             </Button>
           </>
         }
       >
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-4">
           <label className="flex flex-col gap-1.5 text-sm font-medium">
-            Title
-            <Input value={title} maxLength={180} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Data Dazzle 2026" />
+            Reason
+            <select
+              className="h-10 rounded-lg border border-input bg-background px-3 text-sm"
+              value={reportReason}
+              onChange={(event) => setReportReason(event.target.value as ActivityReportReason)}
+            >
+              {activityReportReasons.map((reason) => <option key={reason}>{reason}</option>)}
+            </select>
           </label>
-
-          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/40 px-4 py-6 text-center hover:border-primary/50">
-            <UploadCloud className="size-7 text-muted-foreground" aria-hidden="true" />
-            <span className="text-sm font-medium">{poster?.name ?? 'Upload contest poster'}</span>
-            <span className="text-xs text-muted-foreground">PNG, JPEG, or WebP · up to 5 MB</span>
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              className="sr-only"
-              onChange={(event) => choosePoster(event.target.files?.[0])}
-            />
-          </label>
-
           <label className="flex flex-col gap-1.5 text-sm font-medium">
-            Registration URL (optional)
-            <Input
-              type="url"
-              maxLength={2048}
-              value={registrationUrl}
-              onChange={(event) => setRegistrationUrl(event.target.value)}
-              placeholder="https://..."
+            Details {reportReason === 'Other' ? '(required)' : '(optional)'}
+            <Textarea
+              value={reportDetails}
+              maxLength={1000}
+              onChange={(event) => setReportDetails(event.target.value)}
+              placeholder="Add context to help the administrator review this report."
             />
-            <span className="text-xs font-normal text-muted-foreground">
-              We’ll use a valid web link scanned from the poster QR code. This URL is a fallback if the QR has no registration link.
-            </span>
-          </label>
-
-          <fieldset className="flex flex-col gap-2">
-            <legend className="text-sm font-medium">Participating branches</legend>
-            <p className="text-xs text-muted-foreground">Students in these branches will receive an in-app notification.</p>
-            <BranchMultiSelect
-              value={selectedBranches}
-              onChange={setSelectedBranches}
-              disabled={submitting}
-            />
-            {selectedBranches.length === 0 && <p className="text-xs text-destructive" role="alert">Select at least one branch.</p>}
-          </fieldset>
-
-          <label className="flex items-start gap-3 rounded-lg border p-3">
-            <input
-              type="checkbox"
-              checked={otherCollegesCanParticipate}
-              onChange={(event) => setOtherCollegesCanParticipate(event.target.checked)}
-              className="mt-1 accent-primary"
-            />
-            <span>
-              <span className="block text-sm font-medium">Other colleges can participate</span>
-              <span className="block text-xs text-muted-foreground">Mark this if students outside our college are eligible.</span>
-            </span>
           </label>
         </div>
       </Modal>

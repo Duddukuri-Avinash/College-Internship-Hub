@@ -8,18 +8,22 @@ export type MultiSelectOption<T extends string | number> = {
 }
 
 export function MultiSelectDropdown<T extends string | number>({
+  id,
   options,
   value,
   onChange,
   allLabel,
+  showAllOptionCheck = true,
   placeholder,
   emptyMeansAll = false,
   disabled = false,
 }: {
+  id?: string
   options: readonly MultiSelectOption<T>[]
   value: T[]
   onChange: (value: T[]) => void
   allLabel: string
+  showAllOptionCheck?: boolean
   placeholder: string
   emptyMeansAll?: boolean
   disabled?: boolean
@@ -48,6 +52,7 @@ export function MultiSelectDropdown<T extends string | number>({
   return (
     <details className="group relative w-full" aria-label={placeholder}>
       <summary
+        id={id}
         aria-disabled={disabled}
         tabIndex={disabled ? -1 : undefined}
         aria-label={`${allLabel}: ${selectedLabel}`}
@@ -65,7 +70,7 @@ export function MultiSelectDropdown<T extends string | number>({
           className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm font-medium hover:bg-accent hover:text-accent-foreground"
         >
           {allLabel}
-          {allSelected && <Check className="size-4 text-primary" aria-hidden="true" />}
+          {showAllOptionCheck && allSelected && <Check className="size-4 text-primary" aria-hidden="true" />}
         </button>
         <div className="my-1 border-t" />
         {options.map((option) => {

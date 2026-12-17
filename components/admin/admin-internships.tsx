@@ -177,11 +177,38 @@ function ListingForm({ listing, onClose }: { listing: Listing | null; onClose: (
 }
 
 function Companies() {
+  const { listings } = useAdmin()
+  const [q, setQ] = useState('')
+
+  const companies = Array.from(
+    listings.reduce((map, listing) => {
+      const name = listing.company.trim()
+      if (!name) return map
+      const current = map.get(name) ?? { name, listings: 0, openListings: 0, applicants: 0 }
+      current.listings += 1
+      if (listing.status === 'Open') current.openListings += 1
+      current.applicants += listing.applicants
+      map.set(name, current)
+      return map
+    }, new Map<string, { name: string; listings: number; openListings: number; applicants: number }>()),
+    ([, company]) => company,
+  )
+    .filter((company) => !q.trim() || company.name.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name))
+
   return (
-    <Panel title="Company controls are unavailable">
-      <p className="text-sm text-muted-foreground">
-        Company labels are not currently enforced by the student or faculty opportunity workflows, so changes are disabled rather than shown as saved.
-      </p>
-    </Panel>
+    <div className="flex flex-col gap-4">
+      <SearchBox value={q} onChange={setQ} placeholder="Search company" label="Search companies" />
+      <Table
+        empty={{ icon: <Briefcase />, title: 'No companies found', description: 'Companies appear when internship listings are available.' }}
+        head={['Company', 'Listings', 'Open listings', 'Applicants']}
+        rows={companies.map((company) => [
+          <span key="name" className="font-medium">{company.name}</span>,
+          <span key="listings" className="tabular-nums">{company.listings}</span>,
+          <Pill key="open" tone={company.openListings ? 'success' : 'neutral'}>{company.openListings}</Pill>,
+          <span key="applicants" className="tabular-nums">{company.applicants}</span>,
+        ])}
+      />
+    </div>
   )
 }

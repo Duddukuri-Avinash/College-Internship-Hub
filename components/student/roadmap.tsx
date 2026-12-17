@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowRight, Check, Sparkles, Target } from 'lucide-react'
+import { ArrowRight, Check, Code2, Sparkles, Target } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { MatchRing, PageHeader, Panel, selectClass } from '@/components/shared'
@@ -240,6 +240,15 @@ export const roadmaps: Roadmap[] = marketRoleOrder
   .map((id) => allRoadmaps.find((item) => item.id === id))
   .filter((roadmap): roadmap is Roadmap => roadmap !== undefined)
   .map((roadmap, index) => ({ ...roadmap, marketRank: index + 1 }))
+type Verification = { skill: string; method: 'quiz' | 'github' | null; detail: string | null; verifiedAt: string | null }
+type GithubAnalysisSkill = { skill: string; detected: boolean; strength: 'strong' | 'weak' | null; evidence: string[] }
+type GithubAnalysis = {
+  repo_url: string
+  skills: GithubAnalysisSkill[]
+  eligible: string[]
+  verified: string[]
+  auth_warning?: string
+}
 type Status = 'completed' | 'current' | 'next' | 'upcoming'
 
 export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
@@ -258,6 +267,16 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
   const [progressLoaded, setProgressLoaded] = useState(false)
   const [progressError, setProgressError] = useState(false)
   const [savingSkill, setSavingSkill] = useState<string | null>(null)
+  const [verifications, setVerifications] = useState<Verification[]>([])
+  const [githubConnected, setGithubConnected] = useState(false)
+  const [githubLogin, setGithubLogin] = useState<string | null>(null)
+  const [githubMessage, setGithubMessage] = useState<string | null>(null)
+  const [githubError, setGithubError] = useState<string | null>(null)
+  const [repoUrl, setRepoUrl] = useState('')
+  const [githubAnalysis, setGithubAnalysis] = useState<GithubAnalysis | null>(null)
+  const [analyzingGithub, setAnalyzingGithub] = useState(false)
+  const [verifyingGithub, setVerifyingGithub] = useState<string | null>(null)
+  const [disconnectingGithub, setDisconnectingGithub] = useState(false)
   const displayedRoadmaps = marketRoadmaps ?? roadmaps
   const rm = displayedRoadmaps.find((r) => r.id === roleId) ?? displayedRoadmaps[0]
   const known = useMemo(() => {
@@ -295,6 +314,35 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
       if (active) toast.error(error instanceof Error ? error.message : 'Unable to refresh market roadmaps.')
     }).finally(() => {
       if (active) setMarketLoaded(true)
+    })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    const githubResult = new URLSearchParams(window.location.search).get('github')
+    if (githubResult === 'connected') setGithubMessage('GitHub account connected successfully.')
+    if (githubResult === 'already-linked') setGithubError('That GitHub account is already linked to another account.')
+    if (githubResult === 'error') setGithubError('GitHub sign-in did not complete. Please try again.')
+    if (githubResult) window.history.replaceState({}, '', window.location.pathname)
+
+    void Promise.all([
+      fetch('/api/student/verifications', { cache: 'no-store' }).then(async (response) => {
+        const result = await response.json() as { verifications?: Verification[]; error?: string; detail?: string }
+        if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to load skill verifications.')
+        if (!Array.isArray(result.verifications)) throw new Error('The saved skill verifications response is invalid.')
+        if (active) setVerifications(result.verifications)
+      }),
+      fetch('/api/github/status', { cache: 'no-store' }).then(async (response) => {
+        const result = await response.json() as { connected?: boolean; login?: string | null; error?: string; detail?: string }
+        if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to load GitHub status.')
+        if (active) {
+          setGithubConnected(Boolean(result.connected))
+          setGithubLogin(typeof result.login === 'string' ? result.login : null)
+        }
+      }),
+    ]).catch((error: unknown) => {
+      if (active) toast.error(error instanceof Error ? error.message : 'Unable to load skill verification status.')
     })
     return () => { active = false }
   }, [])
@@ -350,12 +398,17 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
     () => new Set(manualCompletedSkills.map((skill) => skill.toLowerCase())),
     [manualCompletedSkills],
   )
+  const verificationBySkill = useMemo(
+    () => new Map(verifications.map((item) => [item.skill.toLowerCase(), item])),
+    [verifications],
+  )
 
   const steps = useMemo(() => {
     const base = rm.steps.map((s) => ({
       ...s,
       claimed: known.has(s.skill.toLowerCase()),
       completed: resumeSkillSet.has(s.skill.toLowerCase()) || manualSkillSet.has(s.skill.toLowerCase()),
+      verification: verificationBySkill.get(s.skill.toLowerCase()),
     }))
     let seenCurrent = false
     let seenNext = false
@@ -371,7 +424,7 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
       }
       return { ...s, status: 'upcoming' }
     })
-  }, [rm, known, manualSkillSet, resumeSkillSet])
+  }, [rm, known, manualSkillSet, resumeSkillSet, verificationBySkill])
 
   const claimed = steps.filter((s) => s.claimed)
   const completedCount = steps.filter((s) => s.completed).length
@@ -401,6 +454,81 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
       toast.error(error instanceof Error ? error.message : 'Unable to save roadmap progress.')
     } finally {
       setSavingSkill(null)
+    }
+  }
+
+  function connectGithub() {
+    window.location.assign('/api/github/login')
+  }
+
+  async function analyzeGithub() {
+    setGithubError(null)
+    setGithubAnalysis(null)
+    setAnalyzingGithub(true)
+    try {
+      const response = await fetch('/api/github/analyze', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ repo_url: repoUrl }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error ?? result.detail ?? 'GitHub analysis failed.')
+      setGithubAnalysis(result as GithubAnalysis)
+    } catch (error: unknown) {
+      setGithubError(error instanceof Error ? error.message : 'GitHub analysis failed.')
+    } finally {
+      setAnalyzingGithub(false)
+    }
+  }
+
+  async function verifyGithub(skill: string) {
+    setGithubError(null)
+    setVerifyingGithub(skill)
+    try {
+      const response = await fetch('/api/github/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ skill, repo_url: repoUrl }),
+      })
+      const result = await response.json() as { passed?: boolean; strength?: 'strong' | 'weak' | null }
+        & { error?: string; detail?: string }
+      if (!response.ok) throw new Error(result.error ?? result.detail ?? 'GitHub verification failed.')
+      if (!result.passed) {
+        setGithubError(result.strength !== 'strong'
+          ? `${skill} does not have strong repository evidence.`
+          : `GitHub could not verify ${skill} from this repository.`)
+        return
+      }
+      setVerifications((current) => [
+        ...current.filter((item) => item.skill.toLowerCase() !== skill.toLowerCase()),
+        { skill, method: 'github', detail: repoUrl, verifiedAt: new Date().toISOString() },
+      ])
+      setGithubAnalysis((current) => current
+        ? { ...current, verified: [...new Set([...current.verified, skill])] }
+        : current)
+      toast.success(`${skill} verified by GitHub project`)
+    } catch (error: unknown) {
+      setGithubError(error instanceof Error ? error.message : 'GitHub verification failed.')
+    } finally {
+      setVerifyingGithub(null)
+    }
+  }
+
+  async function disconnectGithub() {
+    setGithubError(null)
+    setDisconnectingGithub(true)
+    try {
+      const response = await fetch('/api/github/disconnect', { method: 'DELETE' })
+      const result = await response.json() as { error?: string; detail?: string }
+      if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to disconnect GitHub.')
+      setGithubConnected(false)
+      setGithubLogin(null)
+      setGithubAnalysis(null)
+      setGithubMessage('GitHub account disconnected.')
+    } catch (error: unknown) {
+      setGithubError(error instanceof Error ? error.message : 'Unable to disconnect GitHub.')
+    } finally {
+      setDisconnectingGithub(false)
     }
   }
 
@@ -510,6 +638,7 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
                       <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                         {s.skill}
                         {s.completed && <span className="rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 text-xs text-primary">Complete</span>}
+                        {s.verification?.method === 'github' && <span className="rounded-full border border-success/25 bg-success/10 px-2 py-0.5 text-xs text-success">Verified by GitHub</span>}
                         {s.status === 'current' && <span className="rounded-full border border-primary/20 bg-accent px-2 py-0.5 text-xs text-primary">Current</span>}
                         {s.status === 'next' && <span className="rounded-full border border-warning/30 bg-warning/15 px-2 py-0.5 text-xs text-warning-foreground">Recommended next</span>}
                         {!s.completed && s.claimed && <span className="text-xs font-normal text-muted-foreground">In your profile</span>}
@@ -529,6 +658,60 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
                 </li>
               ))}
             </ol>
+          </Panel>
+
+          <Panel title="Skill verification using GitHub">
+            <p className="text-sm text-muted-foreground">Connect your GitHub account and analyze a repository you own to verify technical skills.</p>
+            {!githubConnected ? (
+              <Button className="mt-4" onClick={connectGithub}><Code2 /> Sign in with GitHub</Button>
+            ) : (
+              <div className="mt-4 flex flex-col gap-3">
+                <p className="text-sm text-success">Connected as {githubLogin ?? 'your GitHub account'}</p>
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <input
+                    className={selectClass}
+                    value={repoUrl}
+                    onChange={(event) => setRepoUrl(event.target.value)}
+                    placeholder="https://github.com/you/project"
+                    aria-label="GitHub repository URL"
+                  />
+                  <Button disabled={!repoUrl.trim() || analyzingGithub || verifyingGithub !== null} onClick={() => void analyzeGithub()}>
+                    {analyzingGithub ? 'Analyzing…' : 'Analyze repository'}
+                  </Button>
+                </div>
+                {githubAnalysis && (
+                  <div className="rounded-lg border p-4">
+                    <p className="text-sm font-medium">Repository skill evidence</p>
+                    {githubAnalysis.auth_warning && <p role="status" className="mt-2 text-sm text-warning-foreground">{githubAnalysis.auth_warning}</p>}
+                    <ul className="mt-3 flex flex-col gap-3">
+                      {githubAnalysis.skills.filter((item) => item.detected).map((item) => {
+                        const eligible = githubAnalysis.eligible.includes(item.skill)
+                        const verified = githubAnalysis.verified.includes(item.skill)
+                        return (
+                          <li key={item.skill} className="rounded-md bg-muted/40 p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-sm font-medium">{item.skill} <span className="text-xs font-normal text-muted-foreground">({item.strength ?? 'weak'} evidence)</span></span>
+                              {verified
+                                ? <span className="text-xs text-success">Verified</span>
+                                : eligible
+                                  ? <Button size="sm" variant="outline" disabled={verifyingGithub !== null} onClick={() => void verifyGithub(item.skill)}>{verifyingGithub === item.skill ? 'Verifying…' : 'Verify skill'}</Button>
+                                  : <span className="text-xs text-muted-foreground">More evidence required</span>}
+                            </div>
+                            <ul className="mt-2 flex flex-col gap-1 text-xs text-muted-foreground">{item.evidence.map((evidence) => <li key={evidence}>• {evidence}</li>)}</ul>
+                          </li>
+                        )
+                      })}
+                      {githubAnalysis.skills.every((item) => !item.detected) && <li className="text-sm text-muted-foreground">No supported skills were detected in this repository.</li>}
+                    </ul>
+                  </div>
+                )}
+                <Button type="button" variant="outline" className="self-start" disabled={disconnectingGithub} onClick={() => void disconnectGithub()}>
+                  {disconnectingGithub ? 'Disconnecting…' : 'Disconnect'}
+                </Button>
+              </div>
+            )}
+            {githubMessage && <p className="mt-3 text-sm text-success">{githubMessage}</p>}
+            {githubError && <p role="alert" className="mt-3 text-sm text-destructive">{githubError}</p>}
           </Panel>
 
           <Panel title="Related internships" action={<Button variant="ghost" size="sm" onClick={() => navigate({ name: 'discover' })}>Browse all <ArrowRight /></Button>}>

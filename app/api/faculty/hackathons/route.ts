@@ -154,10 +154,12 @@ export async function GET(request: NextRequest) {
     const result = await (await getPool()).request()
       .input('facultyId', sql.Int, facultyId)
       .query<HackathonRow>(`
-        SELECT ${hackathonSelectColumns}
-        FROM hackathons
-        WHERE created_by_faculty_id = @facultyId
-        ORDER BY event_date, id DESC
+        SELECT ${hackathonSelectColumns},
+               (SELECT COUNT(*) FROM hackathon_attendance a WHERE a.hackathon_id = h.id)
+               + (SELECT COUNT(*) FROM hackathon_external_attendance ea WHERE ea.hackathon_id = h.id) AS attended_count
+        FROM hackathons h
+        WHERE h.created_by_faculty_id = @facultyId
+        ORDER BY h.event_date, h.id DESC
       `)
     return NextResponse.json({ hackathons: result.recordset.map(toHackathon) })
   } catch (error) {
@@ -197,5 +199,32 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Check the hackathon details and try again.' }, { status: 422 })
     }
     return apiErrorResponse(error, 'Faculty hackathon update failed')
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const facultyId = await requireFaculty(request)
+    const rawId = request.nextUrl.searchParams.get('id')
+    if (!rawId || !/^[1-9]\d*$/.test(rawId)) {
+      throw new ApiError('Hackathon not found.', 404)
+    }
+    const id = Number(rawId)
+    if (!Number.isSafeInteger(id) || id > 2_147_483_647) {
+      throw new ApiError('Hackathon not found.', 404)
+    }
+
+    const result = await (await getPool()).request()
+      .input('id', sql.Int, id)
+      .input('facultyId', sql.Int, facultyId)
+      .query<{ id: number }>(`
+        DELETE FROM hackathons
+        OUTPUT DELETED.id
+        WHERE id = @id AND created_by_faculty_id = @facultyId
+      `)
+    if (!result.recordset[0]) throw new ApiError('Hackathon not found.', 404)
+    return NextResponse.json({ deleted: true })
+  } catch (error) {
+    return apiErrorResponse(error, 'Faculty hackathon deletion failed')
   }
 }

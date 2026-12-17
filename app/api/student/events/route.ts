@@ -22,10 +22,19 @@ type EventPostRow = {
   id: number
   type: StudentEventPostKind
   title: string
+  rounds: string | null
+  prizes: string | null
+  venue: string | null
+  team_size: string | null
+  organizer_name: string | null
+  event_date: Date | null
   registration_url: string | null
   other_colleges_can_participate: boolean
   created_at: Date
   has_poster: boolean
+  is_creator: boolean
+  is_reported: boolean
+  attended_count: number
 }
 
 async function requireStudent(request: NextRequest) {
@@ -66,18 +75,30 @@ async function readPostPayload(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   try {
-    const { user } = await requireStudent(request)
+    const { user, studentId } = await requireStudent(request)
     const pool = await getPool()
     const [posts, branches, canPost] = await Promise.all([
-      pool.request().query<EventPostRow>(`
-        SELECT id, type, title, registration_url, other_colleges_can_participate, created_at,
-               CASE WHEN poster_image IS NULL THEN CAST(0 AS bit) ELSE CAST(1 AS bit) END AS has_poster
-        FROM student_event_posts
-        ORDER BY created_at DESC, id DESC
+      pool.request()
+        .input('studentId', sql.Int, studentId)
+        .query<EventPostRow>(`
+        SELECT p.id, p.type, p.title, p.rounds, p.prizes, p.venue, p.team_size, p.organizer_name,
+               p.event_date, p.registration_url, p.other_colleges_can_participate, p.created_at,
+               CAST(CASE WHEN p.created_by_student_id = @studentId THEN 1 ELSE 0 END AS bit) AS is_creator,
+               CASE WHEN p.poster_image IS NULL THEN CAST(0 AS bit) ELSE CAST(1 AS bit) END AS has_poster,
+               (SELECT COUNT(*) FROM student_contest_attendance a WHERE a.post_id = p.id) AS attended_count,
+               CAST(CASE WHEN EXISTS (
+                 SELECT 1 FROM student_contest_reports r
+                 WHERE r.post_id = p.id AND r.reporter_student_id = @studentId
+               ) THEN 1 ELSE 0 END AS bit) AS is_reported
+        FROM student_contest_posts p
+        WHERE p.is_hidden = 0
+          AND COALESCE(p.event_date, CONVERT(date, p.created_at))
+            >= DATEADD(day, -10, CONVERT(date, GETUTCDATE()))
+        ORDER BY p.created_at DESC, p.id DESC
       `),
       pool.request().query<{ post_id: number; branch_code: string }>(`
         SELECT post_id, branch_code
-        FROM student_event_post_branches
+        FROM student_contest_post_branches
         ORDER BY branch_code
       `),
       hasPermission(user.role, 'post_events'),
@@ -95,11 +116,20 @@ export async function GET(request: NextRequest) {
         id: String(post.id),
         type: post.type,
         title: post.title,
+        rounds: post.rounds,
+        prizes: post.prizes,
+        venue: post.venue,
+        teamSize: post.team_size,
+        organizerName: post.organizer_name,
+        eventDate: post.event_date?.toISOString().slice(0, 10) ?? null,
         registrationUrl: normalizeRegistrationUrl(post.registration_url),
         posterUrl: post.has_poster ? `/api/student/events/${post.id}/poster` : null,
         branchCodes: branchesByPost.get(post.id) ?? [],
         otherCollegesCanParticipate: post.other_colleges_can_participate,
         createdAt: post.created_at.toISOString(),
+        attendedCount: post.attended_count,
+        isCreator: post.is_creator,
+        isReported: post.is_reported,
       })),
     })
   } catch (error) {
@@ -152,18 +182,26 @@ export async function POST(request: NextRequest) {
         .input('studentId', sql.Int, studentId)
         .input('type', sql.VarChar(20), input.type)
         .input('title', sql.NVarChar(200), input.title)
+        .input('rounds', sql.NVarChar(2000), input.rounds || null)
+        .input('prizes', sql.NVarChar(1000), input.prizes || null)
+        .input('venue', sql.NVarChar(250), input.venue || null)
+        .input('teamSize', sql.NVarChar(100), input.teamSize || null)
+        .input('organizerName', sql.NVarChar(180), input.organizerName || null)
+        .input('eventDate', sql.Date, input.eventDate)
         .input('registrationUrl', sql.NVarChar(2048), registrationUrl)
         .input('posterImage', sql.VarBinary(sql.MAX), payload.data)
         .input('posterMimeType', sql.VarChar(30), payload.mimeType)
         .input('otherCollegesCanParticipate', sql.Bit, input.otherCollegesCanParticipate)
         .query<{ id: number }>(`
-          INSERT INTO student_event_posts (
-            created_by_student_id, type, title, registration_url, poster_image, poster_mime_type,
+          INSERT INTO student_contest_posts (
+            created_by_student_id, type, title, rounds, prizes, venue, team_size, organizer_name,
+            event_date, registration_url, poster_image, poster_mime_type,
             other_colleges_can_participate, created_at
           )
           OUTPUT INSERTED.id
           VALUES (
-            @studentId, @type, @title, @registrationUrl, @posterImage, @posterMimeType,
+            @studentId, @type, @title, @rounds, @prizes, @venue, @teamSize, @organizerName,
+            @eventDate, @registrationUrl, @posterImage, @posterMimeType,
             @otherCollegesCanParticipate, GETUTCDATE()
           )
         `)
@@ -175,7 +213,7 @@ export async function POST(request: NextRequest) {
           .input('postId', sql.Int, postId)
           .input('branchCode', sql.VarChar(20), branchCode)
           .query(`
-            INSERT INTO student_event_post_branches (post_id, branch_code)
+            INSERT INTO student_contest_post_branches (post_id, branch_code)
             VALUES (@postId, @branchCode)
           `)
       }
@@ -189,20 +227,26 @@ export async function POST(request: NextRequest) {
     const branchNames = new Map(academicOptions.branches.map(({ code, name }) => [code, name]))
     const displayBranches = input.branchCodes.map((code) => branchNames.get(code) ?? branchName(code)).join(', ')
     const kind = input.type === 'contest' ? 'contest' : 'event'
-    for (let index = 0; index < userIds.length; index += 500) {
-      await notify({
-        userIds: userIds.slice(index, index + 500),
-        type: kind,
-        category: 'announcements',
-        title: `New ${kind}: ${input.title}`,
-        message: `A new ${kind} is open to ${displayBranches}.${input.otherCollegesCanParticipate ? ' Students from other colleges can also participate.' : ''}`,
-        link: `/student-events?type=${input.type}`,
-        metadata: { postId, type: input.type },
-        dedupeKey: `student-event-post-${postId}`,
-      })
+    let notificationError = false
+    try {
+      for (let index = 0; index < userIds.length; index += 500) {
+        await notify({
+          userIds: userIds.slice(index, index + 500),
+          type: kind,
+          category: 'announcements',
+          title: `New ${kind}: ${input.title}`,
+          message: `A new ${kind} is open to ${displayBranches}.${input.otherCollegesCanParticipate ? ' Students from other colleges can also participate.' : ''}`,
+          link: `/student-events?type=${input.type}`,
+          metadata: { postId, type: input.type },
+          dedupeKey: `student-event-post-${postId}`,
+        })
+      }
+    } catch (error) {
+      notificationError = true
+      console.error(`Student event post ${postId} was saved, but recipients could not be notified:`, error)
     }
 
-    return NextResponse.json({ id: String(postId), registrationUrl }, { status: 201 })
+    return NextResponse.json({ id: String(postId), registrationUrl, notificationError }, { status: 201 })
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json({ error: 'Check the title, branches, and registration URL.' }, { status: 422 })

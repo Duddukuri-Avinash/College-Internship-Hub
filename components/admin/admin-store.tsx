@@ -108,6 +108,7 @@ type Store = {
   setScheduled: Set<ScheduledReport[]>
   settings: PlatformSettings
   setSettings: Set<PlatformSettings>
+  saveSettings: (settings: Partial<PlatformSettings>) => Promise<void>
 }
 
 export type { TemplateKey }
@@ -178,7 +179,7 @@ export function AdminStoreProvider({ children, enabled = true }: { children: Rea
     settings: Promise.resolve(),
   })
 
-  function persistConfig<K extends keyof PersistedAdminConfig>(key: K, value: PersistedAdminConfig[K]) {
+  function persistConfig<K extends keyof PersistedAdminConfig>(key: K, value: PersistedAdminConfig[K]): Promise<void> {
     const sequence = ++configSaveSequence.current[key]
     const save = configSaveQueue.current[key].catch(() => undefined).then(async () => {
       const response = await fetch('/api/admin/config', {
@@ -202,6 +203,7 @@ export function AdminStoreProvider({ children, enabled = true }: { children: Rea
       if (key === 'eligibility') setEligibilityState(confirmed as PersistedAdminConfig['eligibility'])
       if (key === 'settings') setSettingsState(confirmed as PersistedAdminConfig['settings'])
     })
+    return save
   }
 
   const setBranches: Set<Branch[]> = (update) => {
@@ -232,7 +234,13 @@ export function AdminStoreProvider({ children, enabled = true }: { children: Rea
     const next = resolveUpdate(configRef.current.settings, update)
     configRef.current = { ...configRef.current, settings: next }
     setSettingsState(next)
-    persistConfig('settings', next)
+    void persistConfig('settings', next)
+  }
+  const saveSettings: Store['saveSettings'] = async (update) => {
+    const next = { ...configRef.current.settings, ...update }
+    configRef.current = { ...configRef.current, settings: next }
+    setSettingsState(next)
+    await persistConfig('settings', next)
   }
 
   useEffect(() => {
@@ -371,7 +379,7 @@ export function AdminStoreProvider({ children, enabled = true }: { children: Rea
         students, setStudents, faculty, setFaculty, unassignedVerificationCount, approvals, setApprovals, branches, setBranches, sections, setSections, years, setYears,
         eligibility, setEligibility, roles, setRoles, saveRoles, listings, setListings, companies, setCompanies, moderation, setModeration,
         announcements, setAnnouncements, audit, log, roadmaps, setRoadmaps, templates, setTemplates, tickets, setTickets,
-        scheduled, setScheduled, settings, setSettings,
+        scheduled, setScheduled, settings, setSettings, saveSettings,
       }}
     >
       {children}

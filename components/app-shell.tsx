@@ -46,6 +46,7 @@ export type View =
   | { name: 'discover' }
   | { name: 'hackathons'; tab?: 'contest' | 'event' }
   | { name: 'student-events'; tab?: StudentContestsEventsTab }
+  | { name: 'post-contest' }
   | { name: 'internship'; id: string }
   | { name: 'my-internships' }
   | { name: 'seniors' }

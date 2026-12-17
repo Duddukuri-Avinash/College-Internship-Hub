@@ -96,13 +96,6 @@ def test_weak_evidence_does_not_verify() -> None:
 
 def test_verification_uses_mocked_github_api(monkeypatch) -> None:
     readme = base64.b64encode(("Python project documentation. " * 10).encode()).decode()
-    commits = [
-        {"commit": {"author": {"date": "2026-01-01T00:00:00Z"}}},
-        {"commit": {"author": {"date": "2026-01-01T01:00:00Z"}}},
-        {"commit": {"author": {"date": "2026-01-02T00:00:00Z"}}},
-        {"commit": {"author": {"date": "2026-01-02T01:00:00Z"}}},
-        {"commit": {"author": {"date": "2026-01-02T02:00:00Z"}}},
-    ]
 
     def fake_github_request(url: str, token: str | None = None) -> object:
         if url.endswith("/languages"):
@@ -115,8 +108,6 @@ def test_verification_uses_mocked_github_api(monkeypatch) -> None:
             return {"encoding": "base64", "content": readme}
         if url.endswith("/readme"):
             return {"content": readme}
-        if "/commits?" in url:
-            return commits
         return {"fork": False, "size": 25, "description": "A Python project", "topics": [], "owner": {"login": "octocat"}}
 
     class FakeDB:
@@ -145,18 +136,27 @@ def test_verification_uses_mocked_github_api(monkeypatch) -> None:
     assert result["strength"] == "strong"
 
 
-def test_fewer_than_five_commits_does_not_verify(monkeypatch) -> None:
-    monkeypatch.setattr(github_module, "_repo_analysis", lambda url, identity: (url, {}, {}, [{"skill": "Python", "detected": True, "strength": "strong", "evidence": ["requirements.txt has python"]}], {"count": 4, "days": 2, "first_date": "2026-01-01", "last_date": "2026-01-02"}))
+def test_strong_evidence_verifies_without_commit_history(monkeypatch) -> None:
+    monkeypatch.setattr(github_module, "_repo_analysis", lambda url, identity: (
+        url,
+        {},
+        {},
+        [{"skill": "Python", "detected": True, "strength": "strong", "evidence": ["requirements.txt has python"]}],
+    ))
 
     class FakeDB:
-        identity = GithubIdentity(user_id=1, github_id="42", login="octocat")
+        def __init__(self) -> None:
+            self.identity = GithubIdentity(user_id=1, github_id="42", login="octocat")
+            self.saved: list[object] = []
         def get(self, model, key): return self.identity
         def scalar(self, query): return None
-        def add(self, value): raise AssertionError("verification must not be stored")
-        def commit(self): raise AssertionError("verification must not be committed")
+        def add(self, value): self.saved.append(value)
+        def commit(self): return None
 
-    result = verify_github(GithubVerify(skill="Python", repo_url="https://github.com/octocat/project"), SimpleNamespace(id=1, student=SimpleNamespace(id=10)), FakeDB())
-    assert result["passed"] is False
+    db = FakeDB()
+    result = verify_github(GithubVerify(skill="Python", repo_url="https://github.com/octocat/project"), SimpleNamespace(id=1, student=SimpleNamespace(id=10)), db)
+    assert result["passed"] is True
+    assert len(db.saved) == 1
 
 
 def test_wrong_owner_and_fork_are_rejected() -> None:

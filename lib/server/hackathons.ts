@@ -24,6 +24,7 @@ export type HackathonRow = {
   call_to_action: string
   publication_status: string
   created_at: Date
+  attended_count?: number
 }
 
 export const hackathonSelectColumns = `
@@ -65,5 +66,6 @@ export function toHackathon(row: HackathonRow): Hackathon {
     callToAction: row.call_to_action,
     status: row.publication_status as HackathonStatus,
     createdAt: row.created_at.toISOString(),
+    attendedCount: row.attended_count ?? 0,
   }
 }

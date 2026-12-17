@@ -29,13 +29,17 @@ type EvidenceRule = {
   readme_keywords?: string[]
 }
 type SkillEvidence = { skill: string; detected: boolean; strength: 'strong' | 'weak' | null; evidence: string[] }
-type CommitSummary = { count: number; days: number; first_date: string | null; last_date: string | null }
 type RepoAnalysis = {
   repo_url: string
   languages: Record<string, number>
   skills: SkillEvidence[]
-  commits: CommitSummary
-  commit_requirement_met: boolean
+  auth_warning?: string
+}
+
+class GitHubTokenRejectedError extends ApiError {
+  constructor() {
+    super('GitHub rejected the authentication token. Check GITHUB_API_TOKEN or reconnect GitHub.', 503)
+  }
 }
 
 function frontendUrl(): string {
@@ -145,9 +149,26 @@ async function githubApi(url: string, token?: string): Promise<unknown> {
     console.error('GitHub API request failed:', error)
     throw new ApiError('GitHub could not be reached.', 502)
   }
-  if (response.status === 404) throw new ApiError('GitHub repository or README was not found.', 404)
-  if ([401, 403].includes(response.status)) {
-    throw new ApiError('GitHub rate limit or authorization prevented this check.', 503)
+  if (response.status === 404) {
+    throw new ApiError('GitHub repository or README was not found, or the token cannot access it.', 404)
+  }
+  if (response.status === 401) {
+    throw new GitHubTokenRejectedError()
+  }
+  if (response.status === 403) {
+    const retryAfter = Number(response.headers.get('retry-after'))
+    const rateLimitReached = response.headers.get('x-ratelimit-remaining') === '0'
+      || response.headers.has('retry-after')
+    if (rateLimitReached) {
+      const retryMessage = Number.isFinite(retryAfter) && retryAfter > 0
+        ? ` Try again in about ${Math.ceil(retryAfter / 60)} minute(s).`
+        : ' Try again after the rate limit resets.'
+      const tokenMessage = token
+        ? ' Check the GITHUB_API_TOKEN quota.'
+        : ' Configure GITHUB_API_TOKEN to increase the unauthenticated limit.'
+      throw new ApiError(`GitHub API rate limit reached.${tokenMessage}${retryMessage}`, 503)
+    }
+    throw new ApiError('GitHub denied access. Check GITHUB_API_TOKEN permissions and repository access.', 503)
   }
   if (!response.ok) throw new ApiError('GitHub returned an error.', 502)
   try {
@@ -313,9 +334,20 @@ async function analyzeRepository(repoUrl: string, identity: GithubIdentity): Pro
   if (identity.login.toLowerCase() !== owner.toLowerCase()) {
     throw new ApiError('Repository owner must match your linked GitHub login.', 403)
   }
-  const apiToken = process.env.GITHUB_API_TOKEN
+  let apiToken = process.env.GITHUB_API_TOKEN
   const base = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`
-  const repoData = await githubApi(base, apiToken) as { fork?: boolean }
+  let repoData: { fork?: boolean; private?: boolean }
+  let authWarning: string | undefined
+  try {
+    repoData = await githubApi(base, apiToken) as typeof repoData
+  } catch (error) {
+    if (!apiToken || !(error instanceof GitHubTokenRejectedError)) throw error
+    repoData = await githubApi(base) as typeof repoData
+    if (repoData.private !== false) throw error
+    apiToken = undefined
+    authWarning = 'GITHUB_API_TOKEN was rejected. This public repository is being checked without authentication; set a valid token to avoid API rate limits.'
+    console.warn('GitHub API token was rejected; continuing public repository analysis without authentication.')
+  }
   if (repoData.fork) throw new ApiError('Forked repositories cannot be verified.', 400)
   const languages = await githubApi(`${base}/languages`, apiToken) as Record<string, number>
   const tree = await githubApi(`${base}/git/trees/HEAD?recursive=1`, apiToken) as { tree?: { path?: string }[] }
@@ -329,28 +361,11 @@ async function analyzeRepository(repoUrl: string, identity: GithubIdentity): Pro
       contents[filePath] = Buffer.from(file.content, 'base64').subarray(0, maxFileBytes).toString('utf8')
     }
   }
-  const commits = await githubApi(`${base}/commits?author=${encodeURIComponent(identity.login)}&per_page=100`, apiToken)
-  const commitRows = Array.isArray(commits) ? commits : []
-  const dates = Array.from(new Set(commitRows.flatMap((item) => {
-    if (!item || typeof item !== 'object' || !('commit' in item)) return []
-    const commit = item.commit
-    if (!commit || typeof commit !== 'object' || !('author' in commit)) return []
-    const author = commit.author
-    if (!author || typeof author !== 'object' || !('date' in author) || typeof author.date !== 'string') return []
-    return [author.date.slice(0, 10)]
-  }))).sort()
-  const commitSummary = {
-    count: commitRows.length,
-    days: dates.length,
-    first_date: dates[0] ?? null,
-    last_date: dates[dates.length - 1] ?? null,
-  }
   return {
     repo_url: canonical,
     languages,
     skills: analyzeEvidence(paths, contents, languages),
-    commits: commitSummary,
-    commit_requirement_met: commitSummary.count >= 5 && commitSummary.days >= 2,
+    ...(authWarning ? { auth_warning: authWarning } : {}),
   }
 }
 
@@ -387,7 +402,7 @@ async function githubAnalyze(request: NextRequest) {
   if (!identity) throw new ApiError('Sign in with GitHub first.', 400)
   const analysis = await analyzeRepository(input.repo_url, identity)
   const eligible = analysis.skills
-    .filter((item) => item.detected && item.strength === 'strong' && analysis.commit_requirement_met)
+    .filter((item) => item.detected && item.strength === 'strong')
     .map((item) => item.skill)
   const pool = await getPool()
   const stored = await pool
@@ -413,7 +428,7 @@ async function githubVerify(request: NextRequest) {
   const analysis = await analyzeRepository(input.repo_url, identity)
   const skillResult = analysis.skills.find((item) => item.skill === skill)
   if (!skillResult) throw new ApiError('Skill evidence is unavailable.', 500)
-  const passed = skillResult.strength === 'strong' && analysis.commit_requirement_met
+  const passed = skillResult.strength === 'strong'
 
   if (passed) {
     const pool = await getPool()
@@ -473,7 +488,6 @@ async function githubVerify(request: NextRequest) {
     detected: skillResult.detected,
     strength: skillResult.strength,
     evidence: skillResult.evidence,
-    commits: analysis.commits,
   })
 }
 

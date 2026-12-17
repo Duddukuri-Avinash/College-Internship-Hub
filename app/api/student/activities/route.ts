@@ -26,7 +26,9 @@ type ActivityRow = {
   created_by_student_id: number
   created_at: Date
   interested_count: number
+  attended_count: number
   is_interested: boolean
+  is_reported: boolean
 }
 
 async function requireStudent(request: NextRequest) {
@@ -41,6 +43,11 @@ export async function GET(request: NextRequest) {
   try {
     const { studentId } = await requireStudent(request)
     const pool = await getPool()
+    await pool.request().query(`
+      DELETE FROM student_activity_posts
+      WHERE post_type = 'casual'
+        AND starts_at < DATEADD(month, -1, GETUTCDATE())
+    `)
     const posts = await pool.request()
       .input('studentId', sql.Int, studentId)
       .query<ActivityRow>(`
@@ -53,14 +60,20 @@ export async function GET(request: NextRequest) {
                     ELSE CONCAT('/api/student/activities/', p.id, '/poster') END AS poster_url,
                p.created_by_student_id, p.created_at,
                (SELECT COUNT(*) FROM student_activity_interests i WHERE i.post_id = p.id) AS interested_count,
+               (SELECT COUNT(*) FROM student_activity_attendance a WHERE a.post_id = p.id) AS attended_count,
                CAST(CASE WHEN EXISTS (
                  SELECT 1 FROM student_activity_interests i
                  WHERE i.post_id = p.id AND i.student_id = @studentId
-               ) THEN 1 ELSE 0 END AS bit) AS is_interested
+               ) THEN 1 ELSE 0 END AS bit) AS is_interested,
+               CAST(CASE WHEN EXISTS (
+                 SELECT 1 FROM student_activity_reports r
+                 WHERE r.post_id = p.id AND r.reporter_student_id = @studentId
+               ) THEN 1 ELSE 0 END AS bit) AS is_reported
         FROM student_activity_posts p
         INNER JOIN students s ON s.id = p.created_by_student_id
         INNER JOIN users u ON u.id = s.user_id
-        WHERE p.post_type = 'casual' OR p.starts_at >= GETUTCDATE()
+        WHERE p.is_hidden = 0
+          AND p.starts_at >= DATEADD(day, -10, GETUTCDATE())
         ORDER BY p.starts_at ASC, p.created_at DESC, p.id DESC
       `)
 
@@ -107,7 +120,9 @@ export async function GET(request: NextRequest) {
           posterUrl: post.poster_url,
           createdAt: post.created_at.toISOString(),
           interestedCount: post.interested_count,
+          attendedCount: post.attended_count,
           isInterested: post.is_interested,
+          isReported: post.is_reported,
           isCreator,
           ...(isCreator ? { interestedStudents: interestedByPost.get(post.id) ?? [] } : {}),
         }

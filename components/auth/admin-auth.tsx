@@ -14,13 +14,9 @@ const ADMIN_ID = /^(?:ADM\d{3}|ADMIN-\d{3})$/i
 export function AdminLogin({
   setScreen,
   onLoggedIn,
-  onStudentLogin,
-  onFacultyLogin,
 }: {
   setScreen: (s: AuthScreen) => void
   onLoggedIn: (profile: AuthProfile) => void
-  onStudentLogin: () => void
-  onFacultyLogin: () => void
 }) {
   const [adminId, setAdminId] = useState('')
   const [password, setPassword] = useState('')
@@ -69,10 +65,6 @@ export function AdminLogin({
         {errors.form && <p role="alert" className="rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive">{errors.form}</p>}
         <Button type="submit" size="lg" className="mt-1 h-9 w-full" disabled={submitting}>{submitting ? 'Signing in…' : 'Continue'}</Button>
       </form>
-      <div className="mt-3 flex justify-center gap-4 text-xs text-muted-foreground">
-        <button type="button" onClick={onStudentLogin} className="hover:text-primary hover:underline">Student sign in</button>
-        <button type="button" onClick={onFacultyLogin} className="hover:text-primary hover:underline">Faculty sign in</button>
-      </div>
     </Shell>
   )
 }

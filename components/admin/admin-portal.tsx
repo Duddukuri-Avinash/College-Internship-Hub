@@ -27,9 +27,9 @@ const titles: Record<string, [string, string]> = {
   departments: ['Departments & Academic Setup', 'Branches, sections, academic years, and eligibility defaults'],
   roles: ['Roles & Permissions', 'Control what each role can do across the platform'],
   internships: ['Manage Internships', 'All listings across sources'],
-  moderation: ['Moderation', 'Reported posts and experience reviews'],
+  moderation: ['Moderation', 'Review student activity and event posts and their reports'],
   announcements: ['Announcements', 'Broadcast messages to students and faculty'],
-  reports: ['Reports & Exports', 'Participation, verification, and skill-gap reports'],
+  reports: ['Reports & Exports', 'Internship outcomes, campus activities, and verification performance'],
   audit: ['Audit Logs', 'Every verification and admin action, timestamped'],
   settings: ['Settings', 'Platform configuration'],
 }
