@@ -29,6 +29,7 @@ _oauth_states: dict[str, tuple[int, datetime]] = {}
 PASS_MARK = 0.7
 COOLDOWN = timedelta(hours=24)
 ATTEMPT_LIFETIME = timedelta(minutes=16)
+GITHUB_VERIFICATION_DETAIL_PREFIX = "#source-tests-v2:"
 
 
 def grade_quiz(answer_key: list[int], answers: list[int], tab_leaves: int) -> tuple[int, bool]:
@@ -252,6 +253,10 @@ def _github_request(url: str, token: str) -> object:
 def get_verifications(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
     student_id = _student_id(user)
     rows = db.scalars(select(Verification).where(Verification.student_id == student_id, Verification.skill.is_not(None))).all()
+    rows = [
+        row for row in rows
+        if row.method != "github" or (row.detail and GITHUB_VERIFICATION_DETAIL_PREFIX in row.detail)
+    ]
     return {
         "verifications": [
             {"skill": row.skill, "method": row.method, "detail": row.detail, "verifiedAt": row.verified_at.isoformat() if row.verified_at else None}

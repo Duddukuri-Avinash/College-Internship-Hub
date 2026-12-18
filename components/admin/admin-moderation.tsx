@@ -50,7 +50,7 @@ function PostPoster({
           src={imageUrl}
           alt={`${title}${posterUrl ? ' poster' : ' activity image'}`}
           loading="lazy"
-          className="h-full w-full object-contain"
+          className="h-full w-full object-cover"
         />
       ) : (
         <div className="flex flex-col items-center gap-2 text-muted-foreground" role="img" aria-label={`${title}: no poster uploaded`}>

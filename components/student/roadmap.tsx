@@ -241,12 +241,21 @@ export const roadmaps: Roadmap[] = marketRoleOrder
   .filter((roadmap): roadmap is Roadmap => roadmap !== undefined)
   .map((roadmap, index) => ({ ...roadmap, marketRank: index + 1 }))
 type Verification = { skill: string; method: 'quiz' | 'github' | null; detail: string | null; verifiedAt: string | null }
-type GithubAnalysisSkill = { skill: string; detected: boolean; strength: 'strong' | 'weak' | null; evidence: string[] }
+type GithubAnalysisSkill = { skill: string; detected: boolean; strength: 'strong' | 'moderate' | 'weak' | null; evidence: string[] }
 type GithubAnalysis = {
   repo_url: string
+  commit_sha: string
   skills: GithubAnalysisSkill[]
   eligible: string[]
   verified: string[]
+  checks: { status: 'passed' | 'failed' | 'pending' | 'none' | 'unavailable'; passed: number; total: number }
+  scan: {
+    complete: boolean
+    filesDiscovered: number
+    filesExamined: number
+    sourceFilesExamined: number
+    warnings: string[]
+  }
   auth_warning?: string
 }
 type Status = 'completed' | 'current' | 'next' | 'upcoming'
@@ -482,6 +491,7 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
   }
 
   async function verifyGithub(skill: string) {
+    const analyzedCommit = githubAnalysis?.commit_sha
     setGithubError(null)
     setVerifyingGithub(skill)
     try {
@@ -490,23 +500,35 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ skill, repo_url: repoUrl }),
       })
-      const result = await response.json() as { passed?: boolean; strength?: 'strong' | 'weak' | null }
+      const result = await response.json() as {
+        passed?: boolean
+        commit_sha?: string
+        strength?: 'strong' | 'moderate' | 'weak' | null
+        scan?: GithubAnalysis['scan']
+      }
         & { error?: string; detail?: string }
       if (!response.ok) throw new Error(result.error ?? result.detail ?? 'GitHub verification failed.')
       if (!result.passed) {
-        setGithubError(result.strength !== 'strong'
-          ? `${skill} does not have strong repository evidence.`
-          : `GitHub could not verify ${skill} from this repository.`)
+        const warning = result.scan?.warnings[0]
+        setGithubError(warning
+          ?? (result.strength === 'moderate'
+            ? `${skill} has relevant source files, but not enough substantive implementation code was found.`
+            : `${skill} does not have strong repository evidence.`))
         return
       }
       setVerifications((current) => [
         ...current.filter((item) => item.skill.toLowerCase() !== skill.toLowerCase()),
         { skill, method: 'github', detail: repoUrl, verifiedAt: new Date().toISOString() },
       ])
-      setGithubAnalysis((current) => current
-        ? { ...current, verified: [...new Set([...current.verified, skill])] }
-        : current)
-      toast.success(`${skill} verified by GitHub project`)
+      if (result.commit_sha && analyzedCommit && result.commit_sha.toLowerCase() !== analyzedCommit.toLowerCase()) {
+        setGithubAnalysis(null)
+        toast.success(`${skill} verified using the latest code. Analyze again to refresh the repository evidence.`)
+      } else {
+        setGithubAnalysis((current) => current
+          ? { ...current, verified: [...new Set([...current.verified, skill])] }
+          : current)
+        toast.success(`${skill} verified by GitHub project`)
+      }
     } catch (error: unknown) {
       setGithubError(error instanceof Error ? error.message : 'GitHub verification failed.')
     } finally {
@@ -661,7 +683,10 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
           </Panel>
 
           <Panel title="Skill verification using GitHub">
-            <p className="text-sm text-muted-foreground">Connect your GitHub account and analyze a repository you own to verify technical skills.</p>
+            <p className="text-sm text-muted-foreground">
+              We inspect source and test files on the app server without sending code to an AI service or running repository code.
+              Substantive implementation code is the main evidence. Tests and GitHub checks add context but are not required. Commit messages and history are not scored; the latest repository code is checked when you verify.
+            </p>
             {!githubConnected ? (
               <Button className="mt-4" onClick={connectGithub}><Code2 /> Sign in with GitHub</Button>
             ) : (
@@ -682,15 +707,32 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
                 {githubAnalysis && (
                   <div className="rounded-lg border p-4">
                     <p className="text-sm font-medium">Repository skill evidence</p>
+                    <p className="mt-1 text-xs text-muted-foreground" role="status">
+                      Snapshot: {githubAnalysis.commit_sha.slice(0, 12)} · GitHub checks: {githubAnalysis.checks.status}
+                      {githubAnalysis.checks.total ? ` (${githubAnalysis.checks.passed}/${githubAnalysis.checks.total} passing)` : ''}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground" role="status">
+                      {githubAnalysis.scan.complete
+                        ? `Complete scan of supported files: inspected ${githubAnalysis.scan.sourceFilesExamined} source files and ${githubAnalysis.scan.filesExamined} total files.`
+                        : `Partial overview: inspected ${githubAnalysis.scan.sourceFilesExamined} source files and ${githubAnalysis.scan.filesExamined} total files. Focused verification will inspect the selected skill and will not pass if that scan is incomplete.`}
+                    </p>
+                    {githubAnalysis.scan.warnings.map((warning) => (
+                      <p key={warning} className="mt-1 text-xs text-warning-foreground">{warning}</p>
+                    ))}
                     {githubAnalysis.auth_warning && <p role="status" className="mt-2 text-sm text-warning-foreground">{githubAnalysis.auth_warning}</p>}
                     <ul className="mt-3 flex flex-col gap-3">
                       {githubAnalysis.skills.filter((item) => item.detected).map((item) => {
                         const eligible = githubAnalysis.eligible.includes(item.skill)
                         const verified = githubAnalysis.verified.includes(item.skill)
+                        const strengthLabel = item.strength === 'strong'
+                          ? 'substantive implementation code'
+                          : item.strength === 'moderate'
+                            ? 'relevant source found; needs stronger code evidence'
+                            : 'weak evidence'
                         return (
                           <li key={item.skill} className="rounded-md bg-muted/40 p-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-sm font-medium">{item.skill} <span className="text-xs font-normal text-muted-foreground">({item.strength ?? 'weak'} evidence)</span></span>
+                              <span className="text-sm font-medium">{item.skill} <span className="text-xs font-normal text-muted-foreground">({strengthLabel})</span></span>
                               {verified
                                 ? <span className="text-xs text-success">Verified</span>
                                 : eligible

@@ -237,6 +237,7 @@ export async function getVerifications(user: CurrentUser) {
       SELECT skill, method, detail, verified_at
       FROM verifications
       WHERE student_id = @studentId AND skill IS NOT NULL
+        AND (method IS NULL OR method <> 'github' OR detail LIKE '%#source-tests-v2:%')
     `)
   return {
     verifications: result.recordset.map((row) => ({
