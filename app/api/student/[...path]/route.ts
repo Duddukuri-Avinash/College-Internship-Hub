@@ -13,7 +13,6 @@ import { notify } from '@/lib/server/notifications'
 import { refreshRoadmaps } from '@/lib/server/roadmaps'
 import type { Roadmap } from '@/lib/server/roadmaps'
 import { getVerifications } from '@/lib/server/skill-verification'
-import { postQuizRoute } from '@/lib/server/quiz-route'
 import { readUpload, resolveUpload, uploadRoot } from '@/lib/server/uploads'
 import { studentActivityInterestsSchema, type StudentActivityInterests } from '@/lib/student-activities'
 
@@ -305,7 +304,7 @@ async function getRoadmapProgress(request: NextRequest) {
   const studentId = requireStudent(await authenticate(request))
   const pool = await getPool()
   const result = await pool.request()
-    .input('studentId', sql.Int, studentId)
+    .input('studentId', studentId)
     .query<{ skill_name: string }>(`
       SELECT skill_name
       FROM student_roadmap_completions
@@ -319,7 +318,7 @@ async function updateRoadmapProgress(request: NextRequest) {
   const input = roadmapProgressSchema.parse(await readJson(request))
   const pool = await getPool()
   const query = pool.request()
-    .input('studentId', sql.Int, studentId)
+    .input('studentId', studentId)
     .input('skillName', sql.NVarChar(120), input.skill)
 
   if (input.completed) {
@@ -350,7 +349,7 @@ async function getPublishedInternships(request: NextRequest, requestedId?: strin
 
   const pool = await getPool()
   const profileResult = await pool.request()
-    .input('studentId', sql.Int, studentId)
+    .input('studentId', studentId)
     .query<{ branch: string; year: number; skills: string | string[] | null; programming_languages: string | string[] | null; tools: string | string[] | null }>(`
       SELECT branch, year, skills, programming_languages, tools
       FROM students
@@ -431,7 +430,7 @@ async function getAccount(request: NextRequest) {
   const pool = await getPool()
   const result = await pool
     .request()
-    .input('studentId', sql.Int, studentId)
+    .input('studentId', studentId)
     .query<StudentRow>(`
       SELECT s.id, s.user_id, s.roll_number, s.branch, s.year, s.section, s.cgpa, s.phone,
              s.skills, s.programming_languages, s.tools, s.certifications, s.linked_in, s.github,
@@ -448,7 +447,7 @@ async function getAccount(request: NextRequest) {
 
   const resumeResult = await pool
     .request()
-    .input('studentId', sql.Int, studentId)
+    .input('studentId', studentId)
     .query<DocumentRow>(`
       SELECT TOP (1) id, file_name, storage_key, mime_type, file_size_bytes, title
       FROM documents
@@ -965,7 +964,7 @@ async function downloadDocument(request: NextRequest, documentId: string) {
   if (!document?.storage_key) throw new ApiError('Document not found.', 404)
   const contents = await readUpload(document.storage_key)
   if (!contents) throw new ApiError('Document file is not available.', 404)
-  return new NextResponse(contents, {
+  return new NextResponse(new Uint8Array(contents), {
     headers: {
       'content-type': document.mime_type ?? 'application/octet-stream',
       'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(document.file_name)}`,
@@ -1018,7 +1017,6 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ p
 
 export async function POST(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const { path: routePath } = await context.params
-  if (routePath[0] === 'quiz') return postQuizRoute(request, routePath)
   try {
     if (routePath.length === 3 && routePath[0] === 'me' && routePath[1] === 'internships' && routePath[2] === 'self-found') {
       return await submitSelfFoundInternship(request)

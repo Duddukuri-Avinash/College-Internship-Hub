@@ -240,14 +240,40 @@ export const roadmaps: Roadmap[] = marketRoleOrder
   .map((id) => allRoadmaps.find((item) => item.id === id))
   .filter((roadmap): roadmap is Roadmap => roadmap !== undefined)
   .map((roadmap, index) => ({ ...roadmap, marketRank: index + 1 }))
-type Verification = { skill: string; method: 'quiz' | 'github' | null; detail: string | null; verifiedAt: string | null }
-type GithubAnalysisSkill = { skill: string; detected: boolean; strength: 'strong' | 'moderate' | 'weak' | null; evidence: string[] }
+type Verification = { skill: string; method: 'github' | null; detail: string | null; verifiedAt: string | null }
+type GithubReportDimension = {
+  score: number
+  label: 'Good' | 'Needs attention' | 'Limited evidence'
+  summary: string
+}
+type GithubReportItem = { summary: string; evidence: string[] }
+type GithubReportIssue = GithubReportItem & {
+  severity: 'high' | 'medium' | 'low'
+  title: string
+}
+type GithubRepositoryReport = {
+  overall_score: number
+  summary: string
+  languages: string[]
+  dependencies: string[]
+  scores: {
+    readability: GithubReportDimension
+    structure: GithubReportDimension
+    security: GithubReportDimension
+    testing: GithubReportDimension
+  }
+  strengths: GithubReportItem[]
+  issues: GithubReportIssue[]
+  suggestions: GithubReportItem[]
+  scope: {
+    source_files: number
+    test_files: number
+    configuration_files: number
+  }
+}
 type GithubAnalysis = {
   repo_url: string
   commit_sha: string
-  skills: GithubAnalysisSkill[]
-  eligible: string[]
-  verified: string[]
   checks: { status: 'passed' | 'failed' | 'pending' | 'none' | 'unavailable'; passed: number; total: number }
   scan: {
     complete: boolean
@@ -257,8 +283,40 @@ type GithubAnalysis = {
     warnings: string[]
   }
   auth_warning?: string
+  report: GithubRepositoryReport
 }
+const githubReportAreas = [
+  { key: 'readability', label: 'Readability' },
+  { key: 'structure', label: 'Structure' },
+  { key: 'security', label: 'Security' },
+  { key: 'testing', label: 'Testing' },
+] as const
 type Status = 'completed' | 'current' | 'next' | 'upcoming'
+
+function GithubReportRing({ score, label }: { score: number; label: string }) {
+  const tone = score >= 75 ? 'text-success' : score >= 45 ? 'text-warning' : 'text-muted-foreground'
+  return (
+    <div className="relative flex size-16 shrink-0 items-center justify-center" aria-label={`${label}: ${score}%`}>
+      <svg viewBox="0 0 36 36" className="absolute inset-0 -rotate-90" aria-hidden="true">
+        <circle cx="18" cy="18" r="15.5" fill="none" className="stroke-muted" strokeWidth="3" />
+        <circle cx="18" cy="18" r="15.5" fill="none" className={cn('stroke-current', tone)} strokeWidth="3" strokeDasharray={`${(score / 100) * 97.4} 97.4`} strokeLinecap="round" />
+      </svg>
+      <span className="text-xs font-semibold tabular-nums">{score}%</span>
+    </div>
+  )
+}
+
+function GithubReportEvidence({ evidence }: { evidence: string[] }) {
+  if (!evidence.length) return null
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer text-xs font-medium text-muted-foreground">View evidence ({evidence.length})</summary>
+      <ul className="mt-1 flex flex-col gap-1 text-xs text-muted-foreground">
+        {evidence.map((item, index) => <li key={`${item}-${index}`}>• {item}</li>)}
+      </ul>
+    </details>
+  )
+}
 
 export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
   const { account, loading, resume, syncResumeSkills } = useStudentAccount()
@@ -284,7 +342,6 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
   const [repoUrl, setRepoUrl] = useState('')
   const [githubAnalysis, setGithubAnalysis] = useState<GithubAnalysis | null>(null)
   const [analyzingGithub, setAnalyzingGithub] = useState(false)
-  const [verifyingGithub, setVerifyingGithub] = useState<string | null>(null)
   const [disconnectingGithub, setDisconnectingGithub] = useState(false)
   const displayedRoadmaps = marketRoadmaps ?? roadmaps
   const rm = displayedRoadmaps.find((r) => r.id === roleId) ?? displayedRoadmaps[0]
@@ -490,52 +547,6 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
     }
   }
 
-  async function verifyGithub(skill: string) {
-    const analyzedCommit = githubAnalysis?.commit_sha
-    setGithubError(null)
-    setVerifyingGithub(skill)
-    try {
-      const response = await fetch('/api/github/verify', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ skill, repo_url: repoUrl }),
-      })
-      const result = await response.json() as {
-        passed?: boolean
-        commit_sha?: string
-        strength?: 'strong' | 'moderate' | 'weak' | null
-        scan?: GithubAnalysis['scan']
-      }
-        & { error?: string; detail?: string }
-      if (!response.ok) throw new Error(result.error ?? result.detail ?? 'GitHub verification failed.')
-      if (!result.passed) {
-        const warning = result.scan?.warnings[0]
-        setGithubError(warning
-          ?? (result.strength === 'moderate'
-            ? `${skill} has relevant source files, but not enough substantive implementation code was found.`
-            : `${skill} does not have strong repository evidence.`))
-        return
-      }
-      setVerifications((current) => [
-        ...current.filter((item) => item.skill.toLowerCase() !== skill.toLowerCase()),
-        { skill, method: 'github', detail: repoUrl, verifiedAt: new Date().toISOString() },
-      ])
-      if (result.commit_sha && analyzedCommit && result.commit_sha.toLowerCase() !== analyzedCommit.toLowerCase()) {
-        setGithubAnalysis(null)
-        toast.success(`${skill} verified using the latest code. Analyze again to refresh the repository evidence.`)
-      } else {
-        setGithubAnalysis((current) => current
-          ? { ...current, verified: [...new Set([...current.verified, skill])] }
-          : current)
-        toast.success(`${skill} verified by GitHub project`)
-      }
-    } catch (error: unknown) {
-      setGithubError(error instanceof Error ? error.message : 'GitHub verification failed.')
-    } finally {
-      setVerifyingGithub(null)
-    }
-  }
-
   async function disconnectGithub() {
     setGithubError(null)
     setDisconnectingGithub(true)
@@ -682,10 +693,9 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
             </ol>
           </Panel>
 
-          <Panel title="Skill verification using GitHub">
+          <Panel title="GitHub repository analysis">
             <p className="text-sm text-muted-foreground">
-              We inspect source and test files on the app server without sending code to an AI service or running repository code.
-              Substantive implementation code is the main evidence. Tests and GitHub checks add context but are not required. Commit messages and history are not scored; the latest repository code is checked when you verify.
+              Review repository scan details and GitHub checks without running repository code.
             </p>
             {!githubConnected ? (
               <Button className="mt-4" onClick={connectGithub}><Code2 /> Sign in with GitHub</Button>
@@ -700,51 +710,117 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
                     placeholder="https://github.com/you/project"
                     aria-label="GitHub repository URL"
                   />
-                  <Button disabled={!repoUrl.trim() || analyzingGithub || verifyingGithub !== null} onClick={() => void analyzeGithub()}>
+                  <Button disabled={!repoUrl.trim() || analyzingGithub} onClick={() => void analyzeGithub()}>
                     {analyzingGithub ? 'Analyzing…' : 'Analyze repository'}
                   </Button>
                 </div>
                 {githubAnalysis && (
-                  <div className="rounded-lg border p-4">
-                    <p className="text-sm font-medium">Repository skill evidence</p>
-                    <p className="mt-1 text-xs text-muted-foreground" role="status">
-                      Snapshot: {githubAnalysis.commit_sha.slice(0, 12)} · GitHub checks: {githubAnalysis.checks.status}
-                      {githubAnalysis.checks.total ? ` (${githubAnalysis.checks.passed}/${githubAnalysis.checks.total} passing)` : ''}
-                    </p>
-                    <p className="mt-1 text-xs text-muted-foreground" role="status">
-                      {githubAnalysis.scan.complete
-                        ? `Complete scan of supported files: inspected ${githubAnalysis.scan.sourceFilesExamined} source files and ${githubAnalysis.scan.filesExamined} total files.`
-                        : `Partial overview: inspected ${githubAnalysis.scan.sourceFilesExamined} source files and ${githubAnalysis.scan.filesExamined} total files. Focused verification will inspect the selected skill and will not pass if that scan is incomplete.`}
-                    </p>
+                  <div className="flex flex-col gap-3">
                     {githubAnalysis.scan.warnings.map((warning) => (
-                      <p key={warning} className="mt-1 text-xs text-warning-foreground">{warning}</p>
+                      <p key={warning} className="rounded-md border border-warning/30 bg-warning/10 p-3 text-sm text-warning-foreground">{warning}</p>
                     ))}
-                    {githubAnalysis.auth_warning && <p role="status" className="mt-2 text-sm text-warning-foreground">{githubAnalysis.auth_warning}</p>}
-                    <ul className="mt-3 flex flex-col gap-3">
-                      {githubAnalysis.skills.filter((item) => item.detected).map((item) => {
-                        const eligible = githubAnalysis.eligible.includes(item.skill)
-                        const verified = githubAnalysis.verified.includes(item.skill)
-                        const strengthLabel = item.strength === 'strong'
-                          ? 'substantive implementation code'
-                          : item.strength === 'moderate'
-                            ? 'relevant source found; needs stronger code evidence'
-                            : 'weak evidence'
-                        return (
-                          <li key={item.skill} className="rounded-md bg-muted/40 p-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-sm font-medium">{item.skill} <span className="text-xs font-normal text-muted-foreground">({strengthLabel})</span></span>
-                              {verified
-                                ? <span className="text-xs text-success">Verified</span>
-                                : eligible
-                                  ? <Button size="sm" variant="outline" disabled={verifyingGithub !== null} onClick={() => void verifyGithub(item.skill)}>{verifyingGithub === item.skill ? 'Verifying…' : 'Verify skill'}</Button>
-                                  : <span className="text-xs text-muted-foreground">More evidence required</span>}
+                    {githubAnalysis.auth_warning && <p role="status" className="rounded-md border border-warning/30 bg-warning/10 p-3 text-sm text-warning-foreground">{githubAnalysis.auth_warning}</p>}
+                    <section className="rounded-lg border bg-card p-4" aria-label="Repository analysis report">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-semibold">Repository analysis</h3>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            Latest commit {githubAnalysis.commit_sha.slice(0, 12)} ·
+                            {' '}{githubAnalysis.report.scope.source_files} source, {githubAnalysis.report.scope.test_files} test,
+                            {' '}{githubAnalysis.report.scope.configuration_files} configuration file(s) reviewed
+                          </p>
+                        </div>
+                        <span className="rounded-full border bg-muted/40 px-2 py-1 text-xs font-medium text-muted-foreground">
+                          Static analysis · not AI
+                        </span>
+                      </div>
+                      <p className="mt-3 text-sm">{githubAnalysis.report.summary}</p>
+                      <div className="mt-3 flex items-center gap-3 rounded-md border bg-muted/20 p-3">
+                        <GithubReportRing score={githubAnalysis.report.overall_score} label="Overall repository score" />
+                        <div>
+                          <p className="text-sm font-semibold">Overall repository score</p>
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            Average of four static-analysis areas
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                        {githubReportAreas.map(({ key, label }) => {
+                          const dimension = githubAnalysis.report.scores[key]
+                          return (
+                            <div key={key} className="flex items-start gap-3 rounded-md bg-muted/40 p-3">
+                              <GithubReportRing score={dimension.score} label={label} />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p className="text-sm font-medium">{label}</p>
+                                  <span className="text-xs capitalize text-muted-foreground">{dimension.label}</span>
+                                </div>
+                                <p className="mt-1 text-xs text-muted-foreground">{dimension.summary}</p>
+                              </div>
                             </div>
-                            <ul className="mt-2 flex flex-col gap-1 text-xs text-muted-foreground">{item.evidence.map((evidence) => <li key={evidence}>• {evidence}</li>)}</ul>
-                          </li>
-                        )
-                      })}
-                      {githubAnalysis.skills.every((item) => !item.detected) && <li className="text-sm text-muted-foreground">No supported skills were detected in this repository.</li>}
-                    </ul>
+                          )
+                        })}
+                      </div>
+
+                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                        <div className="rounded-md border p-3">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Languages</p>
+                          <p className="mt-1 text-sm">
+                            {githubAnalysis.report.languages.length ? githubAnalysis.report.languages.join(', ') : 'No language data returned'}
+                          </p>
+                        </div>
+                        <div className="rounded-md border p-3">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Dependencies</p>
+                          <p className="mt-1 text-sm">
+                            {githubAnalysis.report.dependencies.length
+                              ? githubAnalysis.report.dependencies.slice(0, 8).join(', ')
+                              : 'No dependency configuration found'}
+                          </p>
+                          {githubAnalysis.report.dependencies.length > 8 && (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              +{githubAnalysis.report.dependencies.length - 8} more
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {([
+                        ['Strengths', githubAnalysis.report.strengths],
+                        ['Issues', githubAnalysis.report.issues],
+                        ['Suggestions', githubAnalysis.report.suggestions],
+                      ] as const).map(([title, items]) => (
+                        <details key={title} className="mt-2 rounded-md border px-3 py-2">
+                          <summary className="cursor-pointer text-sm font-medium">{title} ({items.length})</summary>
+                          {items.length ? (
+                            <ul className="mt-2 flex flex-col gap-3">
+                              {items.map((item, index) => (
+                                <li key={`${title}-${index}`} className="text-sm">
+                                  {'severity' in item && (
+                                    <span className={cn(
+                                      'mr-2 rounded-full border px-2 py-0.5 text-[10px] font-medium uppercase',
+                                      item.severity === 'high'
+                                        ? 'border-destructive/30 text-destructive'
+                                        : item.severity === 'medium'
+                                          ? 'border-warning/30 text-warning-foreground'
+                                          : 'text-muted-foreground',
+                                    )}>{item.severity}</span>
+                                  )}
+                                  {'title' in item && <span className="font-medium">{item.title}: </span>}
+                                  {item.summary}
+                                  <GithubReportEvidence evidence={item.evidence} />
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="mt-2 text-xs text-muted-foreground">None reported.</p>
+                          )}
+                        </details>
+                      ))}
+                      <p className="mt-3 text-xs text-muted-foreground">
+                        Static heuristics are advisory. Code was not executed and this report does not establish authorship or skill.
+                      </p>
+                    </section>
                   </div>
                 )}
                 <Button type="button" variant="outline" className="self-start" disabled={disconnectingGithub} onClick={() => void disconnectGithub()}>

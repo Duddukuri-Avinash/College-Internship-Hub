@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { z } from 'zod'
 
 import { accessTokenCookieOptions, createAccessToken, verifyPassword, type UserRole } from '@/lib/server/auth'
-import { getPool, sql } from '@/lib/server/db'
+import { getPool } from '@/lib/server/db'
 import { ApiError, apiErrorResponse, readJson } from '@/lib/server/http'
 
 const loginSchema = z.object({
@@ -40,15 +40,9 @@ export async function POST(request: NextRequest) {
   try {
     const input = loginSchema.parse(await readJson(request))
     const pool = await getPool()
-    const query = pool.request().input('role', sql.VarChar(20), input.role).input('email', sql.VarChar(255), input.identifier.toLowerCase())
+    const query = pool.request().input('role', input.role).input('email', input.identifier.toLowerCase())
 
-    if (input.role === 'student') {
-      query.input('identifier', sql.VarChar(30), input.identifier.toUpperCase())
-    } else if (input.role === 'faculty') {
-      query.input('identifier', sql.VarChar(50), input.identifier.toUpperCase())
-    } else {
-      query.input('identifier', sql.VarChar(50), input.identifier.toUpperCase())
-    }
+    query.input('identifier', input.identifier.toUpperCase())
 
     const roleTable = input.role === 'student' ? 'students' : input.role === 'faculty' ? 'faculty' : 'admins'
     const employeeColumn = input.role === 'student' ? 'roll_number' : 'employee_id'

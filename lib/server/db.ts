@@ -1,4 +1,4 @@
-import sql, { type config as SqlConfig } from 'mssql'
+import mssql, { type config as SqlConfig } from 'mssql'
 
 type NativeSqlConfig = SqlConfig & { connectionString: string }
 type DatabaseConfig =
@@ -7,8 +7,20 @@ type DatabaseConfig =
 
 declare global {
   // eslint-disable-next-line no-var
-  var internHubSqlPool: Promise<sql.ConnectionPool> | undefined
+  var internHubSqlRuntime: SqlRuntime | undefined
 }
+
+type SqlRuntime = {
+  driver: object
+  pool?: Promise<mssql.ConnectionPool>
+}
+
+const sql = new Proxy(mssql, {
+  get(target, property) {
+    const driver = globalThis.internHubSqlRuntime?.driver ?? target
+    return Reflect.get(driver, property, driver)
+  },
+})
 
 function nativeConfig(connectionString: string, url: URL): NativeSqlConfig {
   const database = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
@@ -120,22 +132,32 @@ function databaseConfig(): DatabaseConfig {
   return { provider: 'msnodesqlv8', config: nativeConfig(parts.join(';'), url) }
 }
 
-async function connectPool(): Promise<sql.ConnectionPool> {
+async function connectPool(runtime: SqlRuntime): Promise<mssql.ConnectionPool> {
   const { provider, config } = databaseConfig()
-  const driver = provider === 'msnodesqlv8' ? await import('mssql/msnodesqlv8') : sql
+  const driver = provider === 'msnodesqlv8' ? await import('mssql/msnodesqlv8') : mssql
+  runtime.driver = driver
   return new driver.ConnectionPool(config).connect()
 }
 
-export function getPool(): Promise<sql.ConnectionPool> {
-  if (!globalThis.internHubSqlPool) {
-    globalThis.internHubSqlPool = connectPool()
+export function getPool(): Promise<mssql.ConnectionPool> {
+  let runtime = globalThis.internHubSqlRuntime
+  if (!runtime) {
+    runtime = { driver: mssql }
+    globalThis.internHubSqlRuntime = runtime
+  }
+
+  if (!runtime.pool) {
+    runtime.pool = connectPool(runtime)
       .catch((error: unknown) => {
-        globalThis.internHubSqlPool = undefined
+        if (globalThis.internHubSqlRuntime === runtime) {
+          runtime.pool = undefined
+          runtime.driver = mssql
+        }
         throw error
       })
   }
 
-  const pool = globalThis.internHubSqlPool
+  const pool = runtime.pool
   if (!pool) throw new Error('SQL Server connection pool initialization failed.')
   return pool
 }

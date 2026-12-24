@@ -14,7 +14,8 @@
     "test:role-permissions": "node --test tests/role-permissions.test.cjs",
     "test:student-event-posts": "node --test tests/student-event-posts.test.cjs",
     "test:student-activities": "node --test tests/student-activities.test.cjs",
-    "test:student-moderation": "node --test tests/student-activity-moderation.test.cjs"
+    "test:student-moderation": "node --test tests/student-activity-moderation.test.cjs",
+    "test:github-analysis": "node --test tests/github-repository-analysis.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",

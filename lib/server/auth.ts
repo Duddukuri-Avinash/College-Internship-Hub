@@ -72,11 +72,11 @@ export async function authenticate(request: NextRequest): Promise<CurrentUser> {
     throw new ApiError('Invalid authentication token.', 401)
   }
 
-  const { getPool, sql } = await import('@/lib/server/db')
+  const { getPool } = await import('@/lib/server/db')
   const pool = await getPool()
   const result = await pool
     .request()
-    .input('userId', sql.Int, userId)
+    .input('userId', userId)
     .query<UserRow>(`
       SELECT u.id, u.email, u.first_name, u.last_name, u.role, u.is_active, u.is_first_login,
              s.id AS student_id, f.id AS faculty_id, f.department_id, d.code AS department_code,

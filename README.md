@@ -18,17 +18,16 @@ InternHub is a college internship ecosystem for R.V.R & J.C College of Engineeri
    ```
 
    URL-encode special characters in the username or password. SQL Authentication uses the JavaScript SQL Server driver; Windows Integrated Authentication remains available through the existing `mssql+pyodbc://` or `odbc_connect` URL format and requires the ODBC driver.
-   For skill quizzes, set `GEMINI_API_KEY`. `GEMINI_MODEL` selects the shared primary model and defaults to `gemini-3.1-flash-lite`. For market-roadmap research, set the separate server-only `ROADMAP_GEMINI_API_KEY`; it never falls back to the quiz API key. Roadmap research uses the Interactions API with Google Search grounding. If Google rejects that tool, the server retries the model without it. `GEMINI_FALLBACK_MODEL` selects the roadmap fallback model and defaults to `gemini-flash-lite-latest`. The primary model is retried up to three times on HTTP 429 or 503 responses before the fallback is tried. For GitHub sign-in and verification, set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_REDIRECT_URI` to `http://localhost:3000/api/github/callback`. `GITHUB_API_TOKEN` is optional and can raise GitHub API rate limits. Register that callback URL in the GitHub OAuth app.
-   GitHub repository analysis uses `GITHUB_API_TOKEN` for API requests. Use a valid, unexpired token with read access to the repository, keep it server-side (never in `NEXT_PUBLIC_*` variables), and restart Next.js after changing it.
-
-   To connect Gemini:
+   For market-roadmap research, set the server-only `ROADMAP_GEMINI_API_KEY`. `GEMINI_MODEL` selects the primary model and defaults to `gemini-3.1-flash-lite`. Roadmap research uses the Interactions API with Google Search grounding. If Google rejects that tool, the server retries the model without it. `GEMINI_FALLBACK_MODEL` selects the roadmap fallback model and defaults to `gemini-flash-lite-latest`. The primary model is retried up to three times on HTTP 429 or 503 responses before the fallback is tried. For GitHub sign-in, set `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and `GITHUB_REDIRECT_URI` to `http://localhost:3000/api/github/callback`. Register that callback URL in the GitHub OAuth app.
+   GitHub sign-in requests the `repo` OAuth scope so the linked account can read its accessible private repositories. The OAuth token is encrypted in an HttpOnly cookie scoped to GitHub API routes; it is not exposed to browser JavaScript or stored in the database. Reconnect GitHub if the cookie expires or repository access is revoked.
+   Repository analysis uses the latest default-branch commit only. It performs bounded static analysis for readability, structure, security patterns, testing evidence, languages, and dependencies. It does not execute repository code, use AI, or verify skills.
+   To configure roadmap research:
 
    1. Create an API key in Google AI Studio.
-   2. Put the quiz key in the root `.env.local` as `GEMINI_API_KEY=...` and the separate roadmap-research key as `ROADMAP_GEMINI_API_KEY=...`; never expose either in `NEXT_PUBLIC_*` variables or browser code.
-   3. Set `GEMINI_MODEL=gemini-3.1-flash-lite` and `GEMINI_FALLBACK_MODEL=gemini-flash-lite-latest`, or select other Interactions API models enabled for your account. `GEMINI_MODEL` is shared with skill quizzes; roadmap calls use the separate `ROADMAP_GEMINI_API_KEY`.
-   4. Restart the Next.js server. The first quiz for each skill and level creates a Gemini-generated question bank; later attempts reuse the stored bank.
-   5. Select Beginner, Intermediate, or Advanced in Skill Roadmap before starting a quiz. The selected level is included in the generation prompt and cached separately.
-4. Create or update the SQL Server schema using the existing migration history. The Python backend has been replaced, but the Alembic migrations remain the schema history for existing installations. Apply the latest migration (`039_remove_hackathon_interest_tracking`) to enable notifications, persist student-submitted internships, store student roll numbers with notifications, remove derived profile/readiness score columns, add persistence structures for requests and announcement delivery, restore the student resume filename field, persist faculty opportunity states, store maximum stipend amounts, save student portfolio details, store role permissions, create hackathon and student-event tables, persist faculty group assignments and registration review decisions, save admin-managed academic configuration, retain sent-announcement history, add event dates and attendance records, track attendance at student-posted contests, and remove Hackathon interest tracking:
+   2. Put the key in the root `.env.local` as `ROADMAP_GEMINI_API_KEY=...`; never expose it in a `NEXT_PUBLIC_*` variable or browser code.
+   3. Set `GEMINI_MODEL=gemini-3.1-flash-lite` and `GEMINI_FALLBACK_MODEL=gemini-flash-lite-latest`, or select other Interactions API models enabled for your account.
+   4. Restart the Next.js server.
+4. Create or update the SQL Server schema using the existing migration history. The Python backend has been replaced, but the Alembic migrations remain the schema history for existing installations. Apply the latest migration (`044_remove_skill_quiz`) to remove quiz-only tables and quiz verification records, in addition to the existing schema updates:
 
    ```powershell
    cd backend
@@ -49,9 +48,9 @@ Student posts publish immediately and create in-app notifications for students i
 
    Visit <http://localhost:3000>.
 
-Skill verification is server-authoritative. Resume extraction only updates the student's claimed skill list. Quiz answers and question keys remain on the server, and GitHub repository checks run from server-side code.
+Resume extraction only updates the student's claimed skill list. GitHub repository checks run from server-side code.
 
-The student roadmap uses Next.js route handlers at `/api/student/verifications`, `/api/student/quiz/*`, and `/api/student/roadmaps/monthly`, plus GitHub integration routes under `/api/github/*`.
+The student roadmap uses Next.js route handlers at `/api/student/verifications` and `/api/student/roadmaps/monthly`, plus GitHub integration routes under `/api/github/*`.
 
 Internship autofill reads public HTML metadata and structured job-posting data, and accepts poster image/PDF uploads separately from the saved application link. Local English OCR reads uploads up to 5 MB (images up to 2 MB), up to two posting images on a page, or the first three PDF pages. It supports direct image/PDF links and text-based or scanned PDFs. The first OCR request downloads English language data from the Tesseract data host; posting images and PDFs are processed by the application server and are not sent to an AI service. Extraction is best-effort: pages that require login or JavaScript rendering, unsupported image formats, and non-English image text may need manual entry. Always review the suggested fields before publishing or submitting.
 

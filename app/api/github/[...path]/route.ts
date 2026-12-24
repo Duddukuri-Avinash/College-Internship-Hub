@@ -5,41 +5,32 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { SignJWT, jwtVerify } from 'jose'
 import { z } from 'zod'
 
-import evidenceRulesData from '@/lib/server/skill-evidence.json'
 import { authenticate, signingKey, type CurrentUser } from '@/lib/server/auth'
 import { getPool, sql } from '@/lib/server/db'
+import {
+  analyzeGithubRepository,
+  type GithubRepositoryReport,
+} from '@/lib/server/github-repository-analysis'
 import { ApiError, apiErrorResponse, readJson } from '@/lib/server/http'
-import { getRoadmapSkills, isTechnicalSkill, rateLimit, studentId, checkSkill } from '@/lib/server/skill-verification'
+import { rateLimit, studentId } from '@/lib/server/skill-verification'
 
 const stateCookieName = 'internhub_github_oauth_state'
 const maxTreeEntries = 5000
 const maxFileBytes = 100 * 1024
 const maxAnalysisFiles = 100
 const maxAnalysisBytes = 4 * 1024 * 1024
-const githubVerificationVersion = '#source-tests-v2:'
 const sourceExtensions = new Set([
   '.c', '.cc', '.cpp', '.cs', '.cxx', '.dart', '.ex', '.exs', '.fs', '.fsx',
-  '.go', '.graphql', '.h', '.hpp', '.hs', '.html', '.java', '.js', '.jsx', '.kt',
-  '.kts', '.lua', '.m', '.mjs', '.mm', '.php', '.pl', '.py', '.r', '.rb', '.rs',
-  '.scala', '.scss', '.sh', '.sql', '.swift', '.tf', '.ts', '.tsx', '.vue',
+  '.go', '.gradle', '.graphql', '.h', '.hpp', '.hs', '.html', '.ini', '.java',
+  '.js', '.jsx', '.json', '.kt', '.kts', '.lua', '.m', '.mjs', '.mm', '.php',
+  '.pl', '.py', '.r', '.rb', '.rs', '.scala', '.scss', '.sh', '.sql', '.swift',
+  '.tf', '.toml', '.ts', '.tsx', '.vue', '.xml', '.yaml', '.yml',
 ])
-const analyzeSchema = z.object({ repo_url: z.string().min(1).max(300) })
-const verifySchema = z.object({
-  skill: z.string().min(1).max(120),
-  repo_url: z.string().url().max(300),
+const analyzeSchema = z.object({
+  repo_url: z.string().min(1).max(300),
 })
-
 type GithubIdentity = { github_id: string; login: string }
-type EvidenceStrength = 'strong' | 'moderate' | 'weak' | null
 type GithubChecks = { status: 'passed' | 'failed' | 'pending' | 'none' | 'unavailable'; passed: number; total: number }
-type EvidenceRule = {
-  languages?: string[]
-  file_names?: string[]
-  extensions?: string[]
-  dependency_names?: string[]
-  readme_keywords?: string[]
-}
-type SkillEvidence = { skill: string; detected: boolean; strength: EvidenceStrength; evidence: string[] }
 type RepositoryScan = {
   complete: boolean
   filesDiscovered: number
@@ -50,10 +41,9 @@ type RepositoryScan = {
 type RepoAnalysis = {
   repo_url: string
   commit_sha: string
-  languages: Record<string, number>
-  skills: SkillEvidence[]
   scan: RepositoryScan
   checks: GithubChecks
+  report: GithubRepositoryReport
   auth_warning?: string
 }
 
@@ -321,233 +311,30 @@ function parseRepositoryUrl(value: string) {
   return { owner: parts[1], repo: parts[2], canonical: `https://github.com/${parts[1]}/${parts[2]}` }
 }
 
-function wordPresent(keywords: string[], text: string) {
-  return keywords.some((keyword) => {
-    const escaped = keyword.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'i').test(text)
-  })
-}
-
-function globMatch(name: string, pattern: string) {
-  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')
-  return new RegExp(`^${escaped}$`, 'i').test(name)
-}
-
 function extensionOf(path: string) {
   const name = path.split('/').at(-1) ?? path
   const dot = name.lastIndexOf('.')
   return dot >= 0 ? name.slice(dot).toLowerCase() : ''
 }
 
-function extensionsForRule(rule?: EvidenceRule) {
-  const extensions = new Set((rule?.extensions ?? [])
-    .map((extension) => extension.toLowerCase())
-    .filter((extension) => sourceExtensions.has(extension)))
-  if (extensions.has('.jsx')) extensions.add('.js')
-  if (extensions.has('.tsx')) extensions.add('.ts')
-  return extensions
-}
-
 function isTestPath(path: string) {
   return /(^|\/)(tests?|specs?)(\/|$)|(^|[._-])(test|spec)[._-]/i.test(path)
 }
 
-function meaningfulLines(content: string) {
-  return content.split(/\r?\n/)
-    .map((line, index) => ({ line: line.trim(), number: index + 1 }))
-    .filter(({ line }) => line.length > 0
-      && !/^(?:\/\/|#|--|\/\*|\*|<!--|REM\b)/i.test(line))
-}
-
-function hasImplementationShape(content: string) {
-  return meaningfulLines(content).some(({ line }) =>
-    /\b(?:function|def|class|fn|func|if|for|while|switch|return|SELECT|CREATE|export|async)\b/i.test(line),
-  )
-}
-
-function hasSubstantiveCode(content: string) {
-  const lines = meaningfulLines(content)
-  return lines.length >= 5 && hasImplementationShape(content)
-}
-
-function hasTestCode(path: string, content: string) {
-  const code = meaningfulLines(content).map(({ line }) => line).join('\n')
-  return isTestPath(path)
-    && meaningfulLines(content).length >= 7
-    && /\b(?:test|it|describe|assert|expect|pytest|unittest)\b/i.test(code)
-}
-
-function declaredSymbols(content: string) {
-  const symbols = new Set<string>()
-  for (const match of content.matchAll(/\b(?:def|class|function|fn|func)\s+([A-Za-z_$][\w$]*)/g)) {
-    symbols.add(match[1])
-  }
-  for (const match of content.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g)) {
-    symbols.add(match[1])
-  }
-  return [...symbols]
-}
-
-function testReferencesSource(sourcePath: string, sourceContent: string, testContent: string) {
-  const sourceName = sourcePath.split('/').at(-1) ?? sourcePath
-  const moduleName = sourceName.slice(0, sourceName.lastIndexOf('.')).toLowerCase()
-  const importLines = meaningfulLines(testContent)
-    .map(({ line }) => line)
-    .filter((line) => /\b(?:from|import|require)\b/i.test(line))
-  if (importLines.some((line) => line.toLowerCase().includes(moduleName))) return true
-  const testLines = meaningfulLines(testContent)
-    .map(({ line }) => line)
-    .filter((line) => !/^(?:def\s+test_|(?:async\s+)?function\s+test\b|(?:test|it|describe)\s*\()/i.test(line))
-  return declaredSymbols(sourceContent).some((symbol) =>
-    testLines.some((line) => new RegExp(`\\b${symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(line)),
-  )
-}
-
-function sourceExcerpt(path: string, content: string) {
-  const meaningful = meaningfulLines(content)
-  const index = meaningful.findIndex(({ line }) =>
-    /\b(?:function|def|class|fn|func|if|for|while|switch|return|SELECT|CREATE|export|async)\b/i.test(line),
-  )
-  if (index < 0) return null
-  const { line, number } = meaningful[index]
-  return `${path}:${number} ${line.slice(0, 140)}`
-}
-
-function dependencyImported(dependency: string, content: string) {
-  const escaped = dependency.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const moduleSpecifier = new RegExp(`\\b(?:from|import|require)\\s*\\(?\\s*['"]${escaped}(?:/[^'"]*)?['"]`, 'i')
-  const pythonImport = new RegExp(`\\b(?:from|import)\\s+${escaped}(?:\\b|\\.)`, 'i')
-  return moduleSpecifier.test(content) || pythonImport.test(content)
-}
-
-function fileEvidence(paths: string[], rule: EvidenceRule) {
-  const evidence: string[] = []
-  const ruleNames = (rule.file_names ?? []).map((value) => value.toLowerCase())
-  const extensions = (rule.extensions ?? []).map((value) => value.toLowerCase())
-  let matches = 0
-  for (const path of paths) {
-    const normalized = path.toLowerCase()
-    const name = normalized.split('/').at(-1) ?? normalized
-    if (ruleNames.some((value) => normalized === value || globMatch(name, value) || normalized.startsWith(`${value.replace(/\/$/, '')}/`))) {
-      matches += 1
-      if (matches <= 5) evidence.push(`${path} is present; file presence alone is not proof of the skill`)
-    } else {
-      const extension = extensions.find((value) => normalized.endsWith(value))
-      if (extension) {
-        matches += 1
-        if (matches <= 5) evidence.push(`${path} has a ${extension} extension; source contents are checked separately`)
-      }
-    }
-  }
-  if (matches > 5) evidence.push(`${matches - 5} additional matching files were not listed`)
-  return evidence
-}
-
-function analyzeEvidence(
-  paths: string[],
-  contents: Record<string, string>,
-  languages: Record<string, number>,
-  checks: GithubChecks,
-): SkillEvidence[] {
-  const evidenceRules = evidenceRulesData as { skills: Record<string, EvidenceRule> }
-  const languageNames = new Set(Object.keys(languages).map((language) => language.toLowerCase()))
-  const sourceFiles = Object.entries(contents).filter(([path]) => sourceExtensions.has(extensionOf(path)))
-  const testFiles = sourceFiles.filter(([path]) => isTestPath(path))
-  return Object.entries(evidenceRules.skills).map(([skill, rule]) => {
-    const evidence = fileEvidence(paths, rule)
-    const languageSkill = (rule.languages ?? []).some((language) => language.toLowerCase() === skill.toLowerCase())
-    const dependencies = rule.dependency_names ?? []
-    const relevantExtensions = extensionsForRule(rule)
-    const sourceMatches = sourceFiles.filter(([path, content]) => {
-      if (isTestPath(path)) return false
-      if (languageSkill) {
-        return relevantExtensions.has(extensionOf(path))
-      }
-      return dependencies.some((dependency) => dependencyImported(dependency, content))
-    })
-    const substantiveSources = sourceMatches.filter(([, content]) => hasSubstantiveCode(content))
-    const substantiveTests = testFiles.filter(([path, content]) =>
-      hasTestCode(path, content)
-        && substantiveSources.some(([sourcePath, sourceContent]) =>
-          testReferencesSource(sourcePath, sourceContent, content),
-        ),
-    )
-    let importedEvidenceCount = 0
-    for (const [path, content] of sourceMatches) {
-      for (const dependency of dependencies) {
-        if (dependencyImported(dependency, content) && importedEvidenceCount < 5) {
-          evidence.push(`${path} imports ${dependency}`)
-          importedEvidenceCount += 1
-        }
-      }
-    }
-    if (substantiveSources.length) {
-      for (const [path, content] of substantiveSources.slice(0, 3)) {
-        const excerpt = sourceExcerpt(path, content)
-        if (excerpt) evidence.push(`Implementation evidence: ${excerpt}`)
-      }
-    }
-    if (substantiveTests.length) {
-      const [path, content] = substantiveTests[0]
-      const excerpt = sourceExcerpt(path, content)
-      evidence.push(excerpt ? `Related test code (not run): ${excerpt}` : `Related test code found (not run) in ${path}`)
-    }
-    if (substantiveSources.length) {
-      if (!substantiveTests.length) evidence.push('No related test code was found; tests are supporting evidence.')
-      evidence.push(`GitHub checks for this snapshot: ${checks.status} (${checks.passed}/${checks.total} passing)`)
-    }
-    for (const [path, content] of Object.entries(contents)) {
-      const name = path.toLowerCase().split('/').at(-1)
-      if (['readme.md', 'readme', 'readme.txt'].includes(name ?? '') || sourceExtensions.has(extensionOf(path))) continue
-      for (const dependency of dependencies) {
-        if (wordPresent([dependency], content)) evidence.push(`${path} configures ${dependency.toLowerCase()}; configuration alone is not proof`)
-      }
-    }
-    for (const language of rule.languages ?? []) {
-      if (languageNames.has(language.toLowerCase())) evidence.push(`GitHub reports ${language}; language totals alone are not proof`)
-    }
-    const readme = Object.entries(contents)
-      .filter(([path]) => (path.toLowerCase().split('/').at(-1) ?? '').startsWith('readme'))
-      .map(([, content]) => content)
-      .join(' ')
-    for (const keyword of rule.readme_keywords ?? []) {
-      if (wordPresent([keyword], readme)) evidence.push(`README mentions ${keyword}; documentation alone is not proof`)
-    }
-    const strength: EvidenceStrength = substantiveSources.length
-      ? 'strong'
-      : sourceMatches.some(([, content]) => hasImplementationShape(content))
-        ? 'moderate'
-        : evidence.length
-          ? 'weak'
-          : null
-    return { skill, detected: evidence.length > 0, strength, evidence }
-  })
-}
-
-function selectedContentPaths(paths: string[], targetSkill?: string) {
-  const allRules = (evidenceRulesData as { skills: Record<string, EvidenceRule> }).skills
+function selectedContentPaths(paths: string[]) {
   const names = new Set([
     'package.json', 'requirements.txt', 'pyproject.toml', 'pom.xml', 'build.gradle',
     'dockerfile', 'docker-compose.yml', 'cargo.toml', 'go.mod', 'gemfile',
     'composer.json', 'pubspec.yaml', 'makefile',
   ])
-  const targetRule = targetSkill ? allRules[targetSkill] : undefined
-  const declaredNames = (targetRule ? [targetRule] : Object.values(allRules))
-    .flatMap((rule) => rule.file_names ?? [])
-    .map((name) => name.toLowerCase())
-  const targetExtensions = extensionsForRule(targetRule)
   const candidates = paths.filter((filePath) => {
     const normalized = filePath.toLowerCase()
     const name = normalized.split('/').at(-1) ?? normalized
+    if (name.startsWith('readme')) return false
     if (/(^|\/)(node_modules|vendor|dist|build|coverage|\.next|\.venv|venv|target|out)\//i.test(filePath)) return false
     const extension = extensionOf(filePath)
-    const sourceFile = sourceExtensions.has(extension) && (!targetSkill || !targetExtensions.size || targetExtensions.has(extension) || isTestPath(filePath))
-    const declaredEvidenceFile = !targetSkill && declaredNames.some((pattern) =>
-      normalized === pattern || globMatch(name, pattern) || normalized.startsWith(`${pattern.replace(/\/$/, '')}/`),
-    )
-    const supportingFile = !targetSkill && (names.has(name) || declaredEvidenceFile
-      || normalized.startsWith('.github/workflows/')
-      || name.startsWith('readme'))
+    const sourceFile = sourceExtensions.has(extension)
+    const supportingFile = names.has(name) || normalized.startsWith('.github/workflows/')
     return sourceFile || supportingFile
   })
   return candidates.sort((left, right) => {
@@ -556,7 +343,10 @@ function selectedContentPaths(paths: string[], targetSkill?: string) {
   })
 }
 
-async function analyzeRepository(repoUrl: string, identity: GithubIdentity, targetSkill?: string): Promise<RepoAnalysis> {
+async function analyzeRepository(
+  repoUrl: string,
+  identity: GithubIdentity,
+): Promise<RepoAnalysis> {
   const { owner, repo, canonical } = parseRepositoryUrl(repoUrl)
   if (identity.login.toLowerCase() !== owner.toLowerCase()) {
     throw new ApiError('Repository owner must match your linked GitHub login.', 403)
@@ -595,11 +385,11 @@ async function analyzeRepository(repoUrl: string, identity: GithubIdentity, targ
     .flatMap((item) => item.path && (!item.type || item.type === 'blob') ? [item.path] : [])
   const warnings: string[] = []
   if (tree.truncated || treeEntries.length > maxTreeEntries) {
-    warnings.push('GitHub returned an incomplete file list. This repository cannot be verified until the scan is complete.')
+    warnings.push('GitHub returned an incomplete file list. The repository scan is partial.')
   }
-  const candidates = selectedContentPaths(paths, targetSkill)
+  const candidates = selectedContentPaths(paths)
   if (candidates.length > maxAnalysisFiles) {
-    warnings.push(`The repository has more than ${maxAnalysisFiles} relevant files. Only a partial scan was possible; verification is disabled.`)
+    warnings.push(`The repository has more than ${maxAnalysisFiles} relevant files. Only a partial scan was possible.`)
   }
   const selectedPaths = candidates.slice(0, maxAnalysisFiles)
   const contents: Record<string, string> = {}
@@ -639,13 +429,16 @@ async function analyzeRepository(repoUrl: string, identity: GithubIdentity, targ
     sourceFilesExamined,
     warnings,
   }
+  const report = analyzeGithubRepository(
+    Object.entries(contents).map(([path, content]) => ({ path, content })),
+    languages,
+  )
   return {
     repo_url: canonical,
     commit_sha: commitSha,
-    languages,
-    skills: analyzeEvidence(paths, contents, languages, checks),
     scan,
     checks,
+    report,
     ...(authWarning ? { auth_warning: authWarning } : {}),
   }
 }
@@ -677,115 +470,12 @@ async function githubDisconnect(request: NextRequest) {
 async function githubAnalyze(request: NextRequest) {
   const user = await authenticate(request)
   rateLimit(user.id, 'github-analyze', 5)
-  const student = studentId(user)
+  studentId(user)
   const input = analyzeSchema.parse(await readJson(request))
   const identity = await linkedGithubIdentity(user.id)
   if (!identity) throw new ApiError('Sign in with GitHub first.', 400)
   const analysis = await analyzeRepository(input.repo_url, identity)
-  const eligible = analysis.skills
-    .filter((item) => item.detected && item.strength === 'strong')
-    .map((item) => item.skill)
-  const repoDetail = `${analysis.repo_url}${githubVerificationVersion}${analysis.commit_sha}`
-  const pool = await getPool()
-  const stored = await pool
-    .request()
-    .input('studentId', sql.Int, student)
-    .input('repoDetail', sql.VarChar(500), repoDetail)
-    .query<{ skill: string | null }>(`
-      SELECT skill FROM verifications
-      WHERE student_id = @studentId AND method = 'github' AND detail = @repoDetail
-    `)
-  const verifiedSkills = new Set(stored.recordset.flatMap((row) => row.skill ? [row.skill] : []))
-  const verified = analysis.skills
-    .filter((item) => analysis.scan.complete && item.strength === 'strong' && verifiedSkills.has(item.skill))
-    .map((item) => item.skill)
-  return NextResponse.json({ ...analysis, eligible, verified })
-}
-
-async function githubVerify(request: NextRequest) {
-  const user = await authenticate(request)
-  rateLimit(user.id, 'github-verify', 5)
-  const student = studentId(user)
-  const input = verifySchema.parse(await readJson(request))
-  const skill = checkSkill(input.skill, await getRoadmapSkills())
-  if (!isTechnicalSkill(skill)) throw new ApiError('GitHub verification is unavailable for this skill.', 400)
-  const identity = await linkedGithubIdentity(user.id)
-  if (!identity) throw new ApiError('Sign in with GitHub first.', 400)
-  const analysis = await analyzeRepository(input.repo_url, identity, skill)
-  const skillResult = analysis.skills.find((item) => item.skill === skill)
-  if (!skillResult) throw new ApiError('Skill evidence is unavailable.', 500)
-  const passed = analysis.scan.complete && skillResult.strength === 'strong'
-
-  if (passed) {
-    const pool = await getPool()
-    const repoDetail = `${analysis.repo_url}${githubVerificationVersion}${analysis.commit_sha}`
-    const repoDetailPrefix = `${analysis.repo_url}${githubVerificationVersion}`
-    const reused = await pool
-      .request()
-      .input('skill', sql.VarChar(120), skill)
-      .input('repoUrl', sql.VarChar(500), analysis.repo_url)
-      .input('legacyRepoDetail', sql.VarChar(500), `${analysis.repo_url}#source-tests-v2`)
-      .input('repoDetailPrefix', sql.VarChar(500), repoDetailPrefix)
-      .input('studentId', sql.Int, student)
-      .query<{ id: number }>(`
-        SELECT TOP (1) id FROM verifications
-        WHERE skill = @skill
-          AND (
-            detail = @repoUrl
-            OR detail = @legacyRepoDetail
-            OR LEFT(detail, LEN(@repoDetailPrefix)) = @repoDetailPrefix
-          )
-          AND student_id <> @studentId
-      `)
-    if (reused.recordset.length) {
-      throw new ApiError('This repository was already used for this skill by another account.', 409)
-    }
-
-    const transaction = new sql.Transaction(pool)
-    await transaction.begin()
-    try {
-      const existing = await transaction
-        .request()
-        .input('studentId', sql.Int, student)
-        .input('skill', sql.VarChar(120), skill)
-        .query<{ id: number }>('SELECT TOP (1) id FROM verifications WHERE student_id = @studentId AND skill = @skill')
-      if (existing.recordset.length) {
-        await transaction
-          .request()
-          .input('studentId', sql.Int, student)
-          .input('skill', sql.VarChar(120), skill)
-          .input('repoDetail', sql.VarChar(500), repoDetail)
-          .query(`
-            UPDATE verifications
-            SET method = 'github', detail = @repoDetail, verified_at = GETUTCDATE(), decision = 'verified'
-            WHERE student_id = @studentId AND skill = @skill
-          `)
-      } else {
-        await transaction
-          .request()
-          .input('studentId', sql.Int, student)
-          .input('skill', sql.VarChar(120), skill)
-          .input('repoDetail', sql.VarChar(500), repoDetail)
-          .query(`
-            INSERT INTO verifications (student_id, skill, method, detail, verified_at, decision, created_at)
-            VALUES (@studentId, @skill, 'github', @repoDetail, GETUTCDATE(), 'verified', GETUTCDATE())
-          `)
-      }
-      await transaction.commit()
-    } catch (error) {
-      await transaction.rollback()
-      throw error
-    }
-  }
-
-  return NextResponse.json({
-    passed,
-    skill,
-    detected: skillResult.detected,
-    strength: skillResult.strength,
-    evidence: skillResult.evidence,
-    scan: analysis.scan,
-  })
+  return NextResponse.json(analysis)
 }
 
 export async function GET(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
@@ -804,7 +494,6 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
   try {
     const { path } = await context.params
     if (path.join('/') === 'analyze') return await githubAnalyze(request)
-    if (path.join('/') === 'verify') return await githubVerify(request)
     return NextResponse.json({ error: 'Not found.' }, { status: 404 })
   } catch (error) {
     if (error instanceof z.ZodError) return NextResponse.json({ error: 'Invalid GitHub request.' }, { status: 422 })
