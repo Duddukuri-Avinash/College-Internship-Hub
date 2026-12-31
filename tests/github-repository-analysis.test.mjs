@@ -19,8 +19,23 @@ test('reports a simple valid Python repository without AI or skill verification'
   assert.equal(report.scope.source_files, 1)
   assert.equal(report.languages[0], 'Python')
   assert.deepEqual(report.dependencies, ['pandas'])
-  assert.equal(report.issues.some((item) => item.title === 'Possible Python syntax issue'), false)
+  assert.equal(report.issues.some((item) => item.title === 'Possible Python formatting error'), false)
   assert.ok(report.overall_score >= 0 && report.overall_score <= 100)
+})
+
+test('ignores SQL FROM clauses but detects JavaScript imports as dependencies', () => {
+  const report = analyzeGithubRepository([
+    {
+      path: 'scripts/load.sql',
+      content: 'SELECT * FROM Bronze;\nCOPY INTO sales FROM external_stage;',
+    },
+    {
+      path: 'src/app.js',
+      content: 'import React from "react";\nconst helper = require("helper-package");',
+    },
+  ], { SQL: 100 })
+
+  assert.deepEqual(report.dependencies, ['helper-package', 'react'])
 })
 
 test('flags Python indentation problems and missing tests', () => {
@@ -35,8 +50,8 @@ test('flags Python indentation problems and missing tests', () => {
     },
   ], { Python: 100 })
 
-  assert.ok(report.issues.some((item) => item.title === 'Possible Python syntax issue'))
-  assert.ok(report.issues.some((item) => item.title === 'No test files found'))
+  assert.ok(report.issues.some((item) => item.title === 'Possible Python formatting error'))
+  assert.ok(report.issues.some((item) => item.title === 'No automated tests found'))
 })
 
 test('flags common security patterns and detects test assertions', () => {
@@ -60,8 +75,8 @@ test('flags common security patterns and detects test assertions', () => {
     },
   ], { JavaScript: 100 })
 
-  assert.ok(report.issues.some((item) => item.title === 'Potential SQL injection'))
-  assert.ok(report.issues.some((item) => item.title === 'Unsafe HTML rendering'))
-  assert.ok(report.issues.some((item) => item.title === 'Hardcoded secret'))
+  assert.ok(report.issues.some((item) => item.title === 'Possible unsafe database query'))
+  assert.ok(report.issues.some((item) => item.title === 'Possible unsafe webpage content'))
+  assert.ok(report.issues.some((item) => item.title === 'Possible password or key in code'))
   assert.ok(report.scores.testing.score > 0)
 })

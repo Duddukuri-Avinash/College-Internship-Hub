@@ -14,16 +14,15 @@ from urllib.error import HTTPError
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import SessionLocal, get_db
-from app.models import GithubIdentity, User, Verification
+from app.models import GithubIdentity, User
 from app.routers.auth import current_user
 from app.routers.skill_verification import (
-    GITHUB_VERIFICATION_DETAIL_PREFIX,
     _check_skill,
     _rate_limit,
     _student_id,
@@ -108,10 +107,6 @@ def _identity_conflicts(existing: GithubIdentity | None, user_id: int) -> bool:
 
 def _owner_matches(login: str, owner: str) -> bool:
     return login.casefold() == owner.casefold()
-
-
-def _github_verification_detail(repo_url: str, commit_sha: str) -> str:
-    return f"{repo_url}{GITHUB_VERIFICATION_DETAIL_PREFIX}{commit_sha}"
 
 
 @router.get("/github/login")
@@ -620,26 +615,18 @@ def _repo_analysis(
 @router.post("/github/analyze")
 def analyze_github(input: GithubAnalyze, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
     _rate_limit(user.id, "github-analyze", 5)
-    student_id = _student_id(user)
+    _student_id(user)
     identity = db.get(GithubIdentity, user.id)
     if identity is None:
         raise HTTPException(status_code=400, detail="Sign in with GitHub first.")
     canonical_url, commit_sha, _, languages, skills, scan, checks = _repo_analysis(input.repo_url, identity)
     eligible = [item["skill"] for item in skills if item["detected"] and item["strength"] == "strong"]
-    stored = db.scalars(select(Verification).where(
-        Verification.student_id == student_id,
-        Verification.method == "github",
-        Verification.detail == _github_verification_detail(canonical_url, commit_sha),
-    )).all()
-    stored_skills = {row.skill for row in stored if row.skill}
-    verified = [item["skill"] for item in skills if scan["complete"] and item["strength"] == "strong" and item["skill"] in stored_skills]
     return {
         "repo_url": canonical_url,
         "commit_sha": commit_sha,
         "languages": languages,
         "skills": skills,
         "eligible": eligible,
-        "verified": verified,
         "scan": scan,
         "checks": checks,
     }
@@ -648,7 +635,7 @@ def analyze_github(input: GithubAnalyze, user: User = Depends(current_user), db:
 @router.post("/github/verify")
 def verify_github(input: GithubVerify, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict[str, object]:
     _rate_limit(user.id, "github-verify", 5)
-    student_id = _student_id(user)
+    _student_id(user)
     skill = _check_skill(input.skill)
     if skill not in TECHNICAL_SKILLS:
         raise HTTPException(status_code=400, detail="GitHub verification is unavailable for this skill.")
@@ -658,26 +645,6 @@ def verify_github(input: GithubVerify, user: User = Depends(current_user), db: S
     canonical_url, commit_sha, _, _, skills, scan, checks = _repo_analysis(input.repo_url, identity, skill)
     skill_result = next(item for item in skills if item["skill"] == skill)
     passed = bool(scan["complete"] and skill_result["strength"] == "strong")
-    if passed:
-        repo_detail_prefix = f"{canonical_url}{GITHUB_VERIFICATION_DETAIL_PREFIX}"
-        reused = db.scalar(select(Verification).where(
-            Verification.skill == skill,
-            or_(
-                Verification.detail.in_((canonical_url, f"{canonical_url}#source-tests-v2")),
-                Verification.detail.startswith(repo_detail_prefix, autoescape=True),
-            ),
-            Verification.student_id != student_id,
-        ))
-        if reused:
-            raise HTTPException(status_code=409, detail="This repository was already used for this skill by another account.")
-        verification = db.scalar(select(Verification).where(Verification.student_id == student_id, Verification.skill == skill))
-        if verification is None:
-            verification = Verification(student_id=student_id, skill=skill)
-            db.add(verification)
-        verification.method = "github"
-        verification.detail = _github_verification_detail(canonical_url, commit_sha)
-        verification.verified_at = datetime.utcnow()
-        db.commit()
     return {
         "passed": passed,
         "skill": skill,

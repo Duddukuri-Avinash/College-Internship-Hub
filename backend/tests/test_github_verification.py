@@ -454,14 +454,16 @@ def test_summarize_reports_totals():
 
     monkeypatch.setattr(github_module, "_github_request", fake_github_request)
     user = SimpleNamespace(id=1, student=SimpleNamespace(id=10))
+    db = FakeDB()
     result = verify_github(
         GithubVerify(skill="Python", repo_url="https://github.com/octocat/project"),
         user,
-        FakeDB(),
+        db,
     )
     assert result["passed"] is True
     assert result["strength"] == "strong"
     assert result["scan"]["complete"] is True
+    assert db.saved == []
 
 
 def test_strong_evidence_verifies_without_commit_history(monkeypatch) -> None:
@@ -491,7 +493,7 @@ def test_strong_evidence_verifies_without_commit_history(monkeypatch) -> None:
         db,
     )
     assert result["passed"] is True
-    assert len(db.saved) == 1
+    assert db.saved == []
 
 
 def test_changed_commit_is_rechecked_against_latest_code(monkeypatch) -> None:
@@ -531,7 +533,7 @@ def test_changed_commit_is_rechecked_against_latest_code(monkeypatch) -> None:
     )
     assert result["passed"] is True
     assert result["commit_sha"] == "b" * 40
-    assert len(db.saved) == 1
+    assert db.saved == []
 
 
 def test_incomplete_scan_does_not_save_verification(monkeypatch) -> None:

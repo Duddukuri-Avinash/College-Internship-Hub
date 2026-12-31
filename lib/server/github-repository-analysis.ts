@@ -110,11 +110,23 @@ function extractDependencies(files: GithubRepositoryFile[]) {
     }
   }
   for (const file of files) {
-    for (const match of file.content.matchAll(/\b(?:from|import)\s+([A-Za-z_][\w.]*)/g)) {
-      dependencies.add(match[1].split('.')[0])
-    }
-    for (const match of file.content.matchAll(/\b(?:import\s+.+?\s+from|require)\s*\(?\s*[\"']([^\"']+)[\"']/g)) {
-      dependencies.add(match[1].split('/')[0])
+    const extension = extensionOf(file.path)
+    if (extension === '.py') {
+      for (const match of file.content.matchAll(
+        /^\s*(?:from\s+([A-Za-z_][\w.]*)\s+import\b|import\s+([A-Za-z_][\w.]*))/gm,
+      )) {
+        dependencies.add((match[1] ?? match[2]).split('.')[0])
+      }
+    } else if (['.js', '.jsx', '.mjs', '.ts', '.tsx', '.vue'].includes(extension)) {
+      const imports = file.content.matchAll(
+        /^\s*(?:import\s+(?:.+?\s+from\s+)?|export\s+.+?\s+from\s+)["']([^"']+)["']/gm,
+      )
+      for (const match of imports) {
+        if (!match[1].startsWith('.')) dependencies.add(match[1].split('/')[0])
+      }
+      for (const match of file.content.matchAll(/\brequire\s*\(\s*["']([^"']+)["']\s*\)/g)) {
+        if (!match[1].startsWith('.')) dependencies.add(match[1].split('/')[0])
+      }
     }
   }
   return [...dependencies].sort((left, right) => left.localeCompare(right))
@@ -146,39 +158,39 @@ function securityIssues(files: GithubRepositoryFile[]) {
   const rules = [
     {
       severity: 'high' as const,
-      title: 'Dynamic code execution',
+      title: 'Code runs text as instructions',
       pattern: /\b(?:eval|exec)\s*\(/,
-      summary: 'Dynamic code execution can run untrusted input.',
+      summary: 'The code runs instructions built from text. If that text comes from an untrusted source, it could make the program do something unintended.',
     },
     {
       severity: 'high' as const,
-      title: 'Potential SQL injection',
+      title: 'Possible unsafe database query',
       pattern: /(?:execute|executemany)\s*\(\s*(?:f["']|["'][^"']*\s*\+|["'][^"']*\s*%|query)\s*/,
-      summary: 'SQL appears to be built by concatenating or formatting strings.',
+      summary: 'A database query seems to be assembled from pieces of text. If it includes user input, that input could change what the query does.',
     },
     {
       severity: 'medium' as const,
-      title: 'Unsafe HTML rendering',
+      title: 'Possible unsafe webpage content',
       pattern: /\b(?:innerHTML|outerHTML|document\.write)\s*[=(]/,
-      summary: 'HTML is written directly, which can allow injected markup.',
+      summary: 'The code puts HTML directly on a webpage. If it includes user input, it could display or run something unintended.',
     },
     {
       severity: 'medium' as const,
-      title: 'Shell command execution',
+      title: 'Possible unsafe system command',
       pattern: /\b(?:shell\s*=\s*True|subprocess\.(?:call|run|Popen)\s*\([^)]*shell\s*=\s*True)/,
-      summary: 'Shell execution can expose command injection risks.',
+      summary: 'The code asks the system to run a command. If unchecked user input reaches that command, it could trigger unintended actions.',
     },
     {
       severity: 'medium' as const,
-      title: 'Hardcoded secret',
+      title: 'Possible password or key in code',
       pattern: /\b(?:api[_-]?key|secret|password|token)\s*[=:]\s*[\"'][^\"']{8,}[\"']/i,
-      summary: 'A secret-like value appears to be hardcoded.',
+      summary: 'A value that looks like a password, access key, or token is written directly in the code.',
     },
     {
       severity: 'low' as const,
-      title: 'Weak hashing algorithm',
+      title: 'Outdated hash method',
       pattern: /\b(?:md5|sha1)\s*\(/i,
-      summary: 'A weak hashing algorithm is used.',
+      summary: 'The code uses MD5 or SHA-1, older hash methods that are not suitable for security-sensitive data.',
     },
   ]
   for (const file of files) {
@@ -271,16 +283,12 @@ export function analyzeGithubRepository(
   const dependencies = extractDependencies(files)
   const languageNames = Object.keys(languages).sort((left, right) => left.localeCompare(right))
   const strengths: GithubAnalysisItem[] = []
-  if (sourceFiles.length) strengths.push({
-    summary: `${sourceFiles.length} source file(s) were inspected.`,
-    evidence: sourceFiles.slice(0, 3).map((file) => file.path),
-  })
   if (testFunctions && testAssertions) strengths.push({
-    summary: 'Test functions and assertions are present.',
+    summary: 'Automated tests check the code and verify expected results.',
     evidence: testFiles.slice(0, 3).map((file) => file.path),
   })
   if (configurationFiles.length) strengths.push({
-    summary: 'Dependency or build configuration files were found.',
+    summary: 'The project includes a file that lists its packages or build setup.',
     evidence: configurationFiles.slice(0, 3).map((file) => file.path),
   })
 
@@ -288,43 +296,43 @@ export function analyzeGithubRepository(
   if (syntaxIssues.length) {
     issues.push({
       severity: 'high',
-      title: 'Possible Python syntax issue',
-      summary: 'The source may contain indentation or block-formatting errors.',
+      title: 'Possible Python formatting error',
+      summary: 'Python code may be indented incorrectly, or tabs and spaces may be mixed.',
       evidence: syntaxIssues.slice(0, 5),
     })
   }
   if (!testFiles.length) {
     issues.push({
       severity: 'medium',
-      title: 'No test files found',
-      summary: 'No test/spec files were present in the reviewed repository.',
+      title: 'No automated tests found',
+      summary: 'No test files were found in the parts of the repository that were reviewed.',
       evidence: [],
     })
   }
   if (longLines.length) {
     issues.push({
       severity: 'low',
-      title: 'Long source lines',
-      summary: `${longLines.length} source line(s) exceed 120 characters.`,
+      title: 'Long lines of code',
+      summary: `${longLines.length} lines are longer than 120 characters, which can make the code harder to read.`,
       evidence: longLines.slice(0, 5).map(({ line, number }) => `${line.slice(0, 120)} (line ${number})`),
     })
   }
 
   const suggestions: GithubAnalysisItem[] = []
   if (!testFiles.length) suggestions.push({
-    summary: 'Add automated tests for the main calculation or data-processing functions.',
+    summary: 'Add tests for the main calculations or data-processing steps so you can check that they work as expected.',
     evidence: sourceFiles.slice(0, 2).map((file) => file.path),
   })
   if (syntaxIssues.length) suggestions.push({
-    summary: 'Fix the reported Python indentation or block-formatting issues before relying on the code.',
+    summary: 'Fix the Python indentation or mixed tabs and spaces reported above before relying on the code.',
     evidence: syntaxIssues.slice(0, 3),
   })
   if (security.length) suggestions.push({
-    summary: 'Review the flagged security patterns and replace them with validated, safer alternatives.',
+    summary: 'Review the flagged security risks and replace unsafe code or exposed secrets with safer alternatives.',
     evidence: security.slice(0, 3).flatMap((issue) => issue.evidence),
   })
   if (longLines.length) suggestions.push({
-    summary: 'Break long lines into smaller expressions to improve reviewability.',
+    summary: 'Wrap or split these long lines to make them easier to read and review without changing what the code does.',
     evidence: longLines.slice(0, 3).map(({ line }) => line.slice(0, 120)),
   })
 

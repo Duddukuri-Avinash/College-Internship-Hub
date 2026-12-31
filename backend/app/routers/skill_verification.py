@@ -14,7 +14,6 @@ from app.routers.auth import current_user
 from app.skill_catalog import SKILLS
 
 router = APIRouter()
-GITHUB_VERIFICATION_DETAIL_PREFIX = "#source-tests-v2:"
 _rate_lock = Lock()
 _rate_hits: dict[tuple[int, str], list[datetime]] = {}
 
@@ -76,8 +75,7 @@ def get_verifications(user: User = Depends(current_user), db: Session = Depends(
     ).all()
     rows = [
         row for row in rows
-        if row.method != "quiz"
-        and (row.method != "github" or (row.detail and GITHUB_VERIFICATION_DETAIL_PREFIX in row.detail))
+        if row.method not in {"quiz", "github"}
     ]
     return {
         "verifications": [

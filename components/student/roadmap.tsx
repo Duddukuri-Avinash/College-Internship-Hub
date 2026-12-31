@@ -240,7 +240,6 @@ export const roadmaps: Roadmap[] = marketRoleOrder
   .map((id) => allRoadmaps.find((item) => item.id === id))
   .filter((roadmap): roadmap is Roadmap => roadmap !== undefined)
   .map((roadmap, index) => ({ ...roadmap, marketRank: index + 1 }))
-type Verification = { skill: string; method: 'github' | null; detail: string | null; verifiedAt: string | null }
 type GithubReportDimension = {
   score: number
   label: 'Good' | 'Needs attention' | 'Limited evidence'
@@ -334,7 +333,6 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
   const [progressLoaded, setProgressLoaded] = useState(false)
   const [progressError, setProgressError] = useState(false)
   const [savingSkill, setSavingSkill] = useState<string | null>(null)
-  const [verifications, setVerifications] = useState<Verification[]>([])
   const [githubConnected, setGithubConnected] = useState(false)
   const [githubLogin, setGithubLogin] = useState<string | null>(null)
   const [githubMessage, setGithubMessage] = useState<string | null>(null)
@@ -392,23 +390,15 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
     if (githubResult === 'error') setGithubError('GitHub sign-in did not complete. Please try again.')
     if (githubResult) window.history.replaceState({}, '', window.location.pathname)
 
-    void Promise.all([
-      fetch('/api/student/verifications', { cache: 'no-store' }).then(async (response) => {
-        const result = await response.json() as { verifications?: Verification[]; error?: string; detail?: string }
-        if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to load skill verifications.')
-        if (!Array.isArray(result.verifications)) throw new Error('The saved skill verifications response is invalid.')
-        if (active) setVerifications(result.verifications)
-      }),
-      fetch('/api/github/status', { cache: 'no-store' }).then(async (response) => {
-        const result = await response.json() as { connected?: boolean; login?: string | null; error?: string; detail?: string }
-        if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to load GitHub status.')
-        if (active) {
-          setGithubConnected(Boolean(result.connected))
-          setGithubLogin(typeof result.login === 'string' ? result.login : null)
-        }
-      }),
-    ]).catch((error: unknown) => {
-      if (active) toast.error(error instanceof Error ? error.message : 'Unable to load skill verification status.')
+    void fetch('/api/github/status', { cache: 'no-store' }).then(async (response) => {
+      const result = await response.json() as { connected?: boolean; login?: string | null; error?: string; detail?: string }
+      if (!response.ok) throw new Error(result.error ?? result.detail ?? 'Unable to load GitHub status.')
+      if (active) {
+        setGithubConnected(Boolean(result.connected))
+        setGithubLogin(typeof result.login === 'string' ? result.login : null)
+      }
+    }).catch((error: unknown) => {
+      if (active) toast.error(error instanceof Error ? error.message : 'Unable to load GitHub status.')
     })
     return () => { active = false }
   }, [])
@@ -464,17 +454,11 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
     () => new Set(manualCompletedSkills.map((skill) => skill.toLowerCase())),
     [manualCompletedSkills],
   )
-  const verificationBySkill = useMemo(
-    () => new Map(verifications.map((item) => [item.skill.toLowerCase(), item])),
-    [verifications],
-  )
-
   const steps = useMemo(() => {
     const base = rm.steps.map((s) => ({
       ...s,
       claimed: known.has(s.skill.toLowerCase()),
       completed: resumeSkillSet.has(s.skill.toLowerCase()) || manualSkillSet.has(s.skill.toLowerCase()),
-      verification: verificationBySkill.get(s.skill.toLowerCase()),
     }))
     let seenCurrent = false
     let seenNext = false
@@ -490,7 +474,7 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
       }
       return { ...s, status: 'upcoming' }
     })
-  }, [rm, known, manualSkillSet, resumeSkillSet, verificationBySkill])
+  }, [rm, known, manualSkillSet, resumeSkillSet])
 
   const claimed = steps.filter((s) => s.claimed)
   const completedCount = steps.filter((s) => s.completed).length
@@ -671,7 +655,6 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
                       <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                         {s.skill}
                         {s.completed && <span className="rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 text-xs text-primary">Complete</span>}
-                        {s.verification?.method === 'github' && <span className="rounded-full border border-success/25 bg-success/10 px-2 py-0.5 text-xs text-success">Verified by GitHub</span>}
                         {s.status === 'current' && <span className="rounded-full border border-primary/20 bg-accent px-2 py-0.5 text-xs text-primary">Current</span>}
                         {s.status === 'next' && <span className="rounded-full border border-warning/30 bg-warning/15 px-2 py-0.5 text-xs text-warning-foreground">Recommended next</span>}
                         {!s.completed && s.claimed && <span className="text-xs font-normal text-muted-foreground">In your profile</span>}
@@ -775,13 +758,16 @@ export function SkillRoadmap({ navigate }: { navigate: (v: View) => void }) {
                           <p className="mt-1 text-sm">
                             {githubAnalysis.report.dependencies.length
                               ? githubAnalysis.report.dependencies.slice(0, 8).join(', ')
-                              : 'No dependency configuration found'}
+                              : 'No packages or modules were detected'}
                           </p>
                           {githubAnalysis.report.dependencies.length > 8 && (
                             <p className="mt-1 text-xs text-muted-foreground">
                               +{githubAnalysis.report.dependencies.length - 8} more
                             </p>
                           )}
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            These packages or modules appear in dependency files or code imports. Some may be built-in or local project modules, not separately installed packages.
+                          </p>
                         </div>
                       </div>
 

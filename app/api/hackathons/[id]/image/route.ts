@@ -9,7 +9,7 @@ type HackathonImageRow = {
   background_image: Buffer | null
   created_by_faculty_id: number
   publication_status: string
-  is_upcoming: boolean
+  is_visible: boolean
 }
 
 export async function GET(
@@ -27,7 +27,11 @@ export async function GET(
       .input('id', sql.Int, id)
       .query<HackathonImageRow>(`
         SELECT background_image, created_by_faculty_id, publication_status,
-               CASE WHEN event_date >= CONVERT(date, GETDATE()) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS is_upcoming
+               CASE
+                 WHEN event_date >= DATEADD(day, -10, CONVERT(date, GETUTCDATE()))
+                 THEN CAST(1 AS bit)
+                 ELSE CAST(0 AS bit)
+               END AS is_visible
         FROM hackathons
         WHERE id = @id
       `)
@@ -38,7 +42,7 @@ export async function GET(
       if (
         user.student_id === null
         || hackathon.publication_status !== 'Published'
-        || !hackathon.is_upcoming
+        || !hackathon.is_visible
       ) {
         throw new ApiError('Hackathon image not found.', 404)
       }
