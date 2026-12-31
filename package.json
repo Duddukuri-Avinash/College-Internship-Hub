@@ -10,6 +10,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "db:migrate": "node --experimental-strip-types scripts/migrate-database.mjs",
     "test:notifications": "node --test tests/notifications-policy.test.cjs",
     "test:role-permissions": "node --test tests/role-permissions.test.cjs",
     "test:student-event-posts": "node --test tests/student-event-posts.test.cjs",

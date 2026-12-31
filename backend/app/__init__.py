@@ -1,1 +1,0 @@
-"""InternHub backend package."""
